@@ -1,0 +1,55 @@
+{
+ "meta": {
+  "id": "scorer-8f0b",
+  "server": "gpu-c",
+  "name": "scorer",
+  "task": "1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-004164065171",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-5200"
+ },
+ "status": {
+  "id": "scorer-8f0b",
+  "state": "running",
+  "pid": 40011,
+  "started_at": "@-5200",
+  "updated_at": "@-20",
+  "ended_at": null,
+  "last_activity_at": "@-20",
+  "current": "tests/test_score.py 돌려 채점 결과 대조",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "구현",
+  "stage_since": "@-700",
+  "bounces": 0,
+  "stage_guessed": true
+ },
+ "brief": "# 과제 1a: 연구 폴더 뼈대와 채점기\n\n본문\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-5200",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: tests/test_score.py 돌려 채점 결과 대조"
+  }
+ ]
+}

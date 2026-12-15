@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "cases-6e33",
+  "server": "gpu-c",
+  "name": "cases",
+  "task": "1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-000219384217",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-5100"
+ },
+ "status": {
+  "id": "cases-6e33",
+  "state": "running",
+  "pid": 40010,
+  "started_at": "@-5100",
+  "updated_at": "@-20",
+  "ended_at": null,
+  "last_activity_at": "@-20",
+  "current": "v2 오류 사례 41건 중 23건 분류",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# 과제 1b: v1·v2 오류 사례 묶음\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-5100",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: v2 오류 사례 41건 중 23건 분류"
+  }
+ ]
+}

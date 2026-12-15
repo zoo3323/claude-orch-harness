@@ -1,0 +1,2 @@
+{"ts": "@-200000", "kind": "start", "summary": "세션 시작"}
+{"ts": "@-199000", "kind": "error", "summary": "종료 코드 1"}

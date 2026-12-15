@@ -1,0 +1,79 @@
+{
+ "tasks": [
+  {
+   "id": "0",
+   "title": "하네스 구축",
+   "project": "하네스",
+   "state": "done",
+   "note": "",
+   "runs": [
+    "runner-3fa2"
+   ]
+  },
+  {
+   "id": "5",
+   "title": "관제 화면 범용화",
+   "project": "하네스",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "general-ui-0293"
+   ]
+  },
+  {
+   "id": "1",
+   "title": "연구 폴더, 채점기, v1·v2 오류 사례 묶음",
+   "project": "모델 연구",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "scorer-8f0b",
+    "cases-6e33",
+    "review-scorer-1c4d",
+    "parser-fix-5d21",
+    "score-table-88c0",
+    "review-score-table-91aa",
+    "review-parser-fix-0b3e",
+    "loader-fix-7a10",
+    "review-loader-fix-7a11"
+   ]
+  },
+  {
+   "id": "2",
+   "title": "상한 실험과 비교 대상",
+   "project": "모델 연구",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "head-upper-a2f1"
+   ]
+  },
+  {
+   "id": "3",
+   "title": "다음 단계 설계",
+   "project": "모델 연구",
+   "state": "hold",
+   "note": "2 통과 뒤",
+   "runs": []
+  },
+  {
+   "id": "6",
+   "title": "12월 발표",
+   "project": "발표 준비",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "slides-9e0a",
+    "figures-3b5c"
+   ]
+  },
+  {
+   "id": "7",
+   "title": "발표 목차 합의",
+   "project": "발표 준비",
+   "state": "done",
+   "note": "",
+   "runs": []
+  }
+ ]
+}

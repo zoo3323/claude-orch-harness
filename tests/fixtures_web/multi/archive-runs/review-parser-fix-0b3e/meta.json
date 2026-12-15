@@ -1,0 +1,17 @@
+{
+ "desc": "parser-fix 결과 검토",
+ "id": "review-parser-fix-0b3e",
+ "server": "gpu-a",
+ "name": "review-parser-fix",
+ "task": "1",
+ "kind": "review",
+ "model": "opus",
+ "effort": "medium",
+ "gpu": false,
+ "cwd": "/srv/work/research",
+ "session_id": "00000000-0000-4000-8000-003190519942",
+ "sandbox": true,
+ "review_of": "parser-fix-5d21",
+ "created_at": "@-4100",
+ "archived_at": "@-3600"
+}

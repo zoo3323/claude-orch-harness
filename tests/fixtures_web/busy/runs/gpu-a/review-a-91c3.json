@@ -1,0 +1,56 @@
+{
+ "meta": {
+  "id": "review-a-91c3",
+  "server": "gpu-a",
+  "name": "review-a",
+  "task": "harness-0",
+  "kind": "review",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-003811602901",
+  "sandbox": true,
+  "review_of": "runner-3fa2",
+  "created_at": "@-910"
+ },
+ "status": {
+  "id": "review-a-91c3",
+  "state": "running",
+  "pid": 40013,
+  "started_at": "@-900",
+  "updated_at": "@-650",
+  "ended_at": null,
+  "last_activity_at": "@-650",
+  "current": "git diff 읽는 중",
+  "turns": 6,
+  "cost_usd": 0.31,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# 검토: 과제 A\n\n처음 보는 눈으로 확인한다.\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-900",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-700",
+   "kind": "tool",
+   "summary": "Read: bootstrap/A/result.md"
+  },
+  {
+   "ts": "@-650",
+   "kind": "tool",
+   "summary": "Bash: git diff --stat"
+  }
+ ]
+}

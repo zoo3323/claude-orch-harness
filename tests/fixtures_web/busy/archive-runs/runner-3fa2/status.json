@@ -1,0 +1,20 @@
+{
+ "id": "runner-3fa2",
+ "state": "done",
+ "pid": null,
+ "started_at": "@-20000",
+ "updated_at": "@-11000",
+ "ended_at": "@-11000",
+ "last_activity_at": "@-11000",
+ "current": "끝",
+ "turns": 57,
+ "cost_usd": 4.8,
+ "exit_code": 0,
+ "result_present": true,
+ "verify": {
+  "state": "pass",
+  "at": "@-11000",
+  "detail": ""
+ },
+ "needs_human": []
+}

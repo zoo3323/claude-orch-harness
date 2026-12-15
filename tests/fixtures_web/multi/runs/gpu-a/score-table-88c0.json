@@ -1,0 +1,55 @@
+{
+ "meta": {
+  "desc": "v1·v2 점수 표를 보고서 양식으로 정리",
+  "id": "score-table-88c0",
+  "server": "gpu-a",
+  "name": "score-table",
+  "task": "1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-003366608988",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-5000"
+ },
+ "status": {
+  "id": "score-table-88c0",
+  "state": "done",
+  "pid": null,
+  "started_at": "@-5000",
+  "updated_at": "@-3000",
+  "ended_at": "@-3000",
+  "last_activity_at": "@-3000",
+  "current": "완료",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": 0,
+  "result_present": true,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "검증",
+  "stage_since": "@-3100",
+  "bounces": 0
+ },
+ "brief": "# 표\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-5000",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: 완료"
+  }
+ ]
+}

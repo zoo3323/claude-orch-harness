@@ -1,0 +1,25 @@
+# 오케스트레이터 관제 화면. systemd 사용자 유닛 예시.
+# bin/orch-setup --systemd 가 @ORCH_DIR@ 를 저장소 위치로 바꿔 ~/.config/systemd/user/ 에 넣고 켠다.
+# 손으로 할 때:
+#   sed "s|@ORCH_DIR@|$PWD|g" systemd/orch-web.service > ~/.config/systemd/user/orch-web.service
+#   systemctl --user daemon-reload && systemctl --user enable --now orch-web.service
+# 로그: journalctl --user -u orch-web.service
+[Unit]
+Description=Orchestrator web view (127.0.0.1:8070)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ORCH_DIR@
+ExecStart=/usr/bin/env python3 @ORCH_DIR@/web/server.py --host 127.0.0.1 --port 8070
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+# 멈출 때 ssh 제어 연결을 닫을 시간을 준다
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

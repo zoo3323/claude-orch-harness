@@ -1,0 +1,372 @@
+{
+ "server": "gpu-c",
+ "host": "gpu-c",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.340",
+ "resources": {
+  "cpu_pct": 18.2,
+  "load1": 1.4,
+  "cores": 16,
+  "mem_used_gb": 9.3,
+  "mem_total_gb": 15.5,
+  "disk_free_gb": 154.0,
+  "disk_total_gb": 915.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 3060",
+   "util_pct": 3,
+   "mem_used_mb": 412,
+   "mem_total_mb": 12288,
+   "temp_c": 44,
+   "procs": []
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "desc": "관제 화면을 여러 일에 쓰게 범용으로 바꾸기",
+    "id": "general-ui-0293",
+    "server": "gpu-c",
+    "name": "general-ui",
+    "task": "5",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-003428027327",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-2400"
+   },
+   "status": {
+    "id": "general-ui-0293",
+    "state": "running",
+    "pid": 40015,
+    "started_at": "@-2400",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "headless 크롬으로 760px 화면 찍어 간격 확인",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "테스트",
+    "stage_since": "@-90",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-2400",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: headless 크롬으로 760px 화면 찍어 간격 확인"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "scorer-8f0b",
+    "server": "gpu-c",
+    "name": "scorer",
+    "task": "1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-004164065171",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-5200"
+   },
+   "status": {
+    "id": "scorer-8f0b",
+    "state": "running",
+    "pid": 40011,
+    "started_at": "@-5200",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "tests/test_score.py 돌려 채점 결과 대조",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "구현",
+    "stage_since": "@-700",
+    "bounces": 0,
+    "stage_guessed": true
+   },
+   "recent_events": [
+    {
+     "ts": "@-5200",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: tests/test_score.py 돌려 채점 결과 대조"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "cases-6e33",
+    "server": "gpu-c",
+    "name": "cases",
+    "task": "1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-000219384217",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-5100"
+   },
+   "status": {
+    "id": "cases-6e33",
+    "state": "running",
+    "pid": 40010,
+    "started_at": "@-5100",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "v2 오류 사례 41건 중 23건 분류",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-5100",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: v2 오류 사례 41건 중 23건 분류"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "라벨 불러오기에서 빈 줄을 건너뛰는 문제 고치기",
+    "id": "loader-fix-7a10",
+    "server": "gpu-c",
+    "name": "loader-fix",
+    "task": "1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-001074141370",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-3000"
+   },
+   "status": {
+    "id": "loader-fix-7a10",
+    "state": "running",
+    "pid": 40015,
+    "started_at": "@-3000",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "빈 줄 처리 분기 고친 뒤 test_empty 다시 돌리는 중",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "구현",
+    "stage_since": "@-60",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-3000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-900",
+     "kind": "msg",
+     "dir": "out",
+     "peer": "review-loader-fix-7a11",
+     "summary": "보냄 review-loader-fix-7a11: 고쳤습니다. 빈 줄 분기를 load_rows 로 옮김",
+     "detail": null
+    },
+    {
+     "ts": "@-70",
+     "kind": "msg",
+     "dir": "in",
+     "peer": "review-loader-fix-7a11",
+     "summary": "받음 review-loader-fix-7a11: 반려: tests/test_loader.py::test_empty 가 아직 실패함",
+     "detail": "반려: tests/test_loader.py::test_empty 가 아직 실패함\n기대 312줄, 실제 309줄"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 빈 줄 처리 분기 고친 뒤 test_empty 다시 돌리는 중"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "loader-fix 결과 검토",
+    "id": "review-loader-fix-7a11",
+    "server": "gpu-c",
+    "name": "review-loader-fix",
+    "task": "1",
+    "kind": "review",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-003301680197",
+    "sandbox": true,
+    "review_of": "loader-fix-7a10",
+    "created_at": "@-1500"
+   },
+   "status": {
+    "id": "review-loader-fix-7a11",
+    "state": "done",
+    "pid": null,
+    "started_at": "@-1500",
+    "updated_at": "@-75",
+    "ended_at": "@-75",
+    "last_activity_at": "@-75",
+    "current": "판정: 반려",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": 0,
+    "result_present": true,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "판정",
+    "stage_since": "@-80",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-1500",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-900",
+     "kind": "msg",
+     "dir": "in",
+     "peer": "loader-fix-7a10",
+     "summary": "받음 loader-fix-7a10: 고쳤습니다. 빈 줄 분기를 load_rows 로 옮김",
+     "detail": null
+    },
+    {
+     "ts": "@-70",
+     "kind": "msg",
+     "dir": "out",
+     "peer": "loader-fix-7a10",
+     "summary": "보냄 loader-fix-7a10: 반려: tests/test_loader.py::test_empty 가 아직 실패함",
+     "detail": null
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 판정: 반려"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "scorer 결과 검토",
+    "id": "review-scorer-1c4d",
+    "server": "gpu-c",
+    "name": "review-scorer",
+    "task": "1",
+    "kind": "review",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-003091827156",
+    "sandbox": true,
+    "review_of": "scorer-8f0b",
+    "created_at": "@-6"
+   },
+   "status": {
+    "id": "review-scorer-1c4d",
+    "state": "starting",
+    "pid": 40018,
+    "started_at": "@-6",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "조사",
+    "stage_since": "@-6",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    },
+    {
+     "ts": "@-6",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    }
+   ]
+  }
+ ]
+}

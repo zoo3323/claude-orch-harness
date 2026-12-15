@@ -1,0 +1,16 @@
+{
+ "id": "probe-gpu-b-77de",
+ "server": "gpu-b",
+ "name": "probe",
+ "task": "0",
+ "kind": "work",
+ "model": "haiku",
+ "effort": "low",
+ "gpu": false,
+ "cwd": "/srv/orch",
+ "session_id": "00000000-0000-4000-8000-001369852058",
+ "sandbox": true,
+ "review_of": null,
+ "created_at": "@-30000",
+ "archived_at": "@-29000"
+}

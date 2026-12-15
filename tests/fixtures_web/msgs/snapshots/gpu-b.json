@@ -1,0 +1,112 @@
+{
+ "server": "gpu-b",
+ "host": "gpu-b",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.332",
+ "resources": {
+  "cpu_pct": 41.0,
+  "load1": 6.2,
+  "cores": 16,
+  "mem_used_gb": 14.8,
+  "mem_total_gb": 31.0,
+  "disk_free_gb": 97.0,
+  "disk_total_gb": 457.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 5080",
+   "util_pct": 87,
+   "mem_used_mb": 11820,
+   "mem_total_mb": 16303,
+   "temp_c": 71,
+   "procs": [
+    {
+     "pid": 22811,
+     "mem_mb": 11300,
+     "ours": true
+    }
+   ]
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "desc": "큰 모델로 성능 상한 재기",
+    "id": "head-upper-a2f1",
+    "server": "gpu-b",
+    "name": "head-upper",
+    "task": "2",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": true,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-003414796444",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-8800"
+   },
+   "status": {
+    "id": "head-upper-a2f1",
+    "state": "running",
+    "pid": 40015,
+    "started_at": "@-8800",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "큰 모델로 표본 312개 중 140개 채점, 표본당 4.1초",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "구현",
+    "stage_since": "@-400",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-190",
+     "kind": "msg",
+     "dir": "out",
+     "peer": "cuda-probe-77e2",
+     "summary": "보냄 cuda-probe-77e2: gpu-a 의 torch 가 몇 판인지, cu128 빌드인지 알려 줄 수 있나요?",
+     "detail": null
+    },
+    {
+     "ts": "@-170",
+     "kind": "msg",
+     "dir": "in",
+     "peer": "cuda-probe-77e2",
+     "summary": "받음 cuda-probe-77e2: 확인 중. nvcc 12.8, torch 는 지금 보는 중",
+     "detail": null
+    },
+    {
+     "ts": "@-150",
+     "kind": "msg",
+     "dir": "out",
+     "peer": "cuda-probe-77e2",
+     "summary": "보냄 cuda-probe-77e2: 고마워요. 2.9 가 아니면 알려 주세요",
+     "detail": null
+    },
+    {
+     "ts": "@-140",
+     "kind": "msg",
+     "dir": "in",
+     "peer": "cuda-probe-77e2",
+     "summary": "받음 cuda-probe-77e2: torch 2.9 와 cu128 로 맞춰 두었음, 그대로 써도 됨",
+     "detail": null
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 큰 모델로 표본 312개 중 140개 채점, 표본당 4.1초"
+    }
+   ]
+  }
+ ]
+}

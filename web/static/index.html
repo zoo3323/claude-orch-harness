@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<script>
+/* 테마: 기본은 어두운 화면, 고른 것은 이 브라우저에 기억하고 CSS 보다 먼저 붙여 깜빡이지 않는다. */
+(function () { var t = null; try { t = localStorage.getItem("orch-theme"); } catch (e) {} document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark"); })();
+</script>
+<title>관제</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="bar">
+  <h1 class="brand">관제</h1>
+  <span id="sum" class="sum"></span>
+  <span id="mode" class="mode" hidden></span>
+  <span id="live" class="live" data-on="0"><i></i><b>연결 중</b></span>
+  <button id="themeBtn" class="themebtn" type="button" title="밝은 화면으로"><span class="sun"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg></span><span class="moon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></span></button>
+</header>
+
+<section id="attn" class="attn" aria-live="polite" hidden></section>
+
+<nav id="legend" class="legend" aria-label="일 묶음"></nav>
+
+<main id="tree" class="tree">
+  <div id="orch" class="orch"></div>
+  <div id="groups"></div>
+  <svg id="wires" class="wires" aria-hidden="true"></svg>
+</main>
+
+<footer id="foot" class="foot"></footer>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+{
+ "server": "gpu-a",
+ "host": "gpu-a",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.339",
+ "resources": {
+  "cpu_pct": 4.0,
+  "load1": 0.3,
+  "cores": 24,
+  "mem_used_gb": 6.1,
+  "mem_total_gb": 62.0,
+  "disk_free_gb": 777.0,
+  "disk_total_gb": 1832.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 4090",
+   "util_pct": 0,
+   "mem_used_mb": 18,
+   "mem_total_mb": 24564,
+   "temp_c": 38,
+   "procs": []
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "id": "doc-review-0008",
+    "server": "gpu-a",
+    "name": "doc-review",
+    "task": "research-1",
+    "kind": "review",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-004162746149",
+    "sandbox": true,
+    "review_of": "doc-write-0007",
+    "created_at": "@-300"
+   },
+   "status": {
+    "id": "doc-review-0008",
+    "state": "running",
+    "pid": 40015,
+    "started_at": "@-300",
+    "updated_at": "@-30",
+    "ended_at": null,
+    "last_activity_at": "@-30",
+    "current": "보고서 초안 대조 중",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-300",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  }
+ ]
+}

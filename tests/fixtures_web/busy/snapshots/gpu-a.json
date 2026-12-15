@@ -1,0 +1,82 @@
+{
+ "server": "gpu-a",
+ "host": "gpu-a",
+ "ts": "@-620",
+ "agent_version": 1,
+ "claude_version": "2.1.339",
+ "resources": {
+  "cpu_pct": 4.0,
+  "load1": 0.3,
+  "cores": 24,
+  "mem_used_gb": 6.1,
+  "mem_total_gb": 62.0,
+  "disk_free_gb": 777.0,
+  "disk_total_gb": 1832.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 4090",
+   "util_pct": 0,
+   "mem_used_mb": 18,
+   "mem_total_mb": 24564,
+   "temp_c": 38,
+   "procs": []
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "id": "review-a-91c3",
+    "server": "gpu-a",
+    "name": "review-a",
+    "task": "harness-0",
+    "kind": "review",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-003811602901",
+    "sandbox": true,
+    "review_of": "runner-3fa2",
+    "created_at": "@-910"
+   },
+   "status": {
+    "id": "review-a-91c3",
+    "state": "running",
+    "pid": 40013,
+    "started_at": "@-900",
+    "updated_at": "@-650",
+    "ended_at": null,
+    "last_activity_at": "@-650",
+    "current": "git diff 읽는 중",
+    "turns": 6,
+    "cost_usd": 0.31,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-900",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-700",
+     "kind": "tool",
+     "summary": "Read: bootstrap/A/result.md"
+    },
+    {
+     "ts": "@-650",
+     "kind": "tool",
+     "summary": "Bash: git diff --stat"
+    }
+   ]
+  }
+ ],
+ "_fixture": "unreachable",
+ "_error": "ssh: connect to host 192.0.2.11 port 22: Connection timed out"
+}

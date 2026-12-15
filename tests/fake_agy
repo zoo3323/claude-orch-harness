@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""시험용 가짜 agy. 진짜 `agy -p "<글>" --output-format stream-json` 과 같은 모양의 줄을 낸다.
+
+모드 고르기: 환경 변수 FAKE_AGY_MODE, 없으면 프롬프트 안의 `FAKE_MODE: <모드>` 줄, 없으면 ok.
+  ok             read_file, run_command, write_file(result.md) 뒤에 SUCCESS result 출력
+  noresult       재시도에서도 끝까지 result.md 를 쓰지 않고 SUCCESS result 출력
+  noresultfix    첫 실행에서는 result.md 를 빼먹고, 돌려보내진 두 번째 실행에서 작성
+  denied         result 의 denied_actions 에 거부된 동작을 담아 출력(사람 확인 대기 시험)
+  question       ask_question 도구를 불러 사람 확인 대기
+  verifyfix      첫 실행에서는 answer.txt 에 bad 를 써서 verify.sh 가 실패하게 하고,
+                 --conversation 으로 이어 받은 두 번째 실행에서는 fixed 로 고치고 보고서를 갱신함
+  verifyfail     매번 answer.txt 를 고치지 않아 verify.sh 가 끝까지 실패함(횟수 한도 시험)
+  stages         조사(read_file) -> 구현(edit_file) -> 테스트(run_command unittest) -> 보고서 쓰기 흐름
+  error          status ERROR result 를 내고 종료 코드 1
+  orphanerr      입출력 분리된 자식 sleep 30 을 띄운 뒤 429 ERROR result 를 내고 종료 코드 3(1A)
+  pipehang       표준 출력 파이프를 물려받은 자식 sleep 30 을 둔 채 init 만 내고 종료 코드 3(1B)
+  dropzero       첫 실행은 ok, 이어 받은 두 번째 실행은 result 없이 종료 코드 0 으로 끊김(2A)
+  emptystatuserr result.md 작성 후 status="" + error="429..." + finished_reason="error" 를 내고 종료 코드 0(2B)
+  lingererr      429 ERROR result 를 낸 뒤 끝나지 않고 남음(2C, watch_after_result 오류 수거 시험)
+  cronlinger     schedule(CronExpression) -> manage_task(kill) -> result 뒤 남음(5)
+  cronunmanaged  schedule(CronExpression) 뒤 취소 없이 result 를 내고 남음(5)
+  crash          중간에 종료 코드 3 으로 죽음(result 없음)
+  long           자식 sleep 300 을 띄우고 오래 돎(stop 시험). 자식 pid 는 fake_child.pid 에 기록
+  linger         result 를 낸 뒤 끝나지 않고 남음(watch_after_result 감시 시험). pid 는 fake_linger.pid
+  msgpeer        FAKE_MSG_TO=<run_id> 가 있으면 orch-msg 로 메시지를 보낸 뒤 result.md 작성
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+
+def parse_argv(argv):
+    opts = {
+        "prompt": None, "model": "gemini-4-carbon-medium", "conversation": None,
+        "skip_perms": False, "sandbox": False, "input_format": "text", "output_format": "text",
+    }
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-p", "--print", "--prompt") and i + 1 < len(argv):
+            opts["prompt"] = argv[i + 1]
+            i += 2
+            continue
+        for prefix in ("-p=", "--print=", "--prompt="):
+            if a.startswith(prefix):
+                opts["prompt"] = a[len(prefix):]
+                i += 1
+                break
+        else:
+            if a == "--model" and i + 1 < len(argv):
+                opts["model"] = argv[i + 1]
+                i += 2
+                continue
+            if a.startswith("--model="):
+                opts["model"] = a.split("=", 1)[1]
+                i += 1
+                continue
+            if a == "--input-format" and i + 1 < len(argv):
+                opts["input_format"] = argv[i + 1]
+                i += 2
+                continue
+            if a.startswith("--input-format="):
+                opts["input_format"] = a.split("=", 1)[1]
+                i += 1
+                continue
+            if a == "--output-format" and i + 1 < len(argv):
+                opts["output_format"] = argv[i + 1]
+                i += 2
+                continue
+            if a.startswith("--output-format="):
+                opts["output_format"] = a.split("=", 1)[1]
+                i += 1
+                continue
+            if a in ("--conversation", "--resume", "-r") and i + 1 < len(argv):
+                opts["conversation"] = argv[i + 1]
+                i += 2
+                continue
+            for prefix in ("--conversation=", "--resume=", "-r="):
+                if a.startswith(prefix):
+                    opts["conversation"] = a[len(prefix):]
+                    i += 1
+                    break
+            else:
+                if a == "--dangerously-skip-permissions":
+                    opts["skip_perms"] = True
+                elif a == "--sandbox":
+                    opts["sandbox"] = True
+                i += 1
+                continue
+    return opts
+
+
+def read_stdin_prompt(input_format):
+    raw = sys.stdin.read()
+    if input_format != "stream-json":
+        return raw
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        d = json.loads(s)
+        if not isinstance(d, dict) or d.get("event") != "user":
+            raise ValueError('stream input message must have event="user"')
+        msg = d.get("message")
+        if not isinstance(msg, dict):
+            raise ValueError('stream input "user" message is missing the "message" field')
+        content = msg.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        raise ValueError('stream input "user" message has no content')
+    return ""
+
+
+def out(d):
+    sys.stdout.write(json.dumps(d, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    time.sleep(float(os.environ.get("FAKE_AGY_DELAY", "0.03")))
+
+
+def main():
+    argv = sys.argv[1:]
+    if "--version" in argv:
+        print("1.5.27 (Antigravity CLI, fake)")
+        return 0
+    if argv and argv[0] == "usage":
+        if os.environ.get("FAKE_AGY_UNAUTH") == "1":
+            print(json.dumps({"conversation_id": "", "status": "ERROR", "error": "authentication required"}))
+            return 1
+        print(json.dumps({
+            "conversation_id": "",
+            "status": "SUCCESS",
+            "response": "Gemini Models\tWeekly Limit Remaining\t80%\n",
+            "duration_seconds": 0,
+            "num_turns": 0,
+            "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
+        }))
+        return 0
+
+    opts = parse_argv(argv)
+    prompt = opts["prompt"] if opts["prompt"] is not None else read_stdin_prompt(opts["input_format"])
+    m = re.search(r"FAKE_MODE:\s*([a-z]+)", prompt)
+    mode = os.environ.get("FAKE_AGY_MODE") or (m.group(1) if m else None)
+    rdir = os.environ.get("ORCH_RUN_DIR")
+    call_idx = 0
+    prev_lines = []
+    prev_mode = None
+    if rdir and os.path.exists(os.path.join(rdir, "fake_agy_calls.jsonl")):
+        with open(os.path.join(rdir, "fake_agy_calls.jsonl"), encoding="utf-8") as f:
+            prev_lines = [json.loads(l) for l in f if l.strip()]
+            call_idx = len(prev_lines)
+            if prev_lines:
+                prev_mode = prev_lines[0].get("mode")
+    if mode is None:
+        mode = prev_mode or "ok"
+
+    resumed = bool(opts["conversation"])
+    cid = opts["conversation"] or ("agy-conv-" + uuid.uuid4().hex[:12])
+    conv_turn = sum(1 for c in prev_lines if c.get("conversation_id") == cid) + 1
+
+    if rdir:
+        with open(os.path.join(rdir, "fake_agy_calls.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "argv": argv,
+                "conversation_id": cid,
+                "resume": resumed,
+                "mode": mode,
+                "model": opts["model"],
+                "skip_perms": opts["skip_perms"],
+                "sandbox": opts["sandbox"],
+                "input_format": opts["input_format"],
+                "cwd": os.getcwd(),
+                "prompt": prompt,
+                "prompt_head": prompt[:300],
+                "env": {k: os.environ.get(k) for k in ("TMUX", "ORCH_HOME", "ORCH_RUN_DIR", "ORCH_RUN_ID", "ORCH_SERVER")},
+            }, ensure_ascii=False) + "\n")
+
+    out({
+        "event": "init",
+        "conversation_id": cid,
+        "init": {
+            "model": opts["model"],
+            "cwd": os.getcwd(),
+            "tools": ["read_file", "edit_file", "write_file", "run_command", "ask_question", "schedule", "update_steps"],
+            "permission_mode": "always-proceed" if opts["skip_perms"] else "default",
+        },
+    })
+    out({
+        "event": "step_update",
+        "step_update": {"conversation_id": cid, "step_index": 0, "state": "DONE", "step_type": "user_input"},
+    })
+
+    def emit_text(idx, text):
+        mid = max(1, len(text) // 2)
+        out({"event": "step_update", "step_update": {
+            "conversation_id": cid, "step_index": idx, "state": "ACTIVE",
+            "step_type": "agent_response", "text_delta": text[:mid],
+        }})
+        out({"event": "step_update", "step_update": {
+            "conversation_id": cid, "step_index": idx, "state": "DONE",
+            "step_type": "agent_response", "text_delta": text[mid:] + "\n",
+            "duration_seconds": 0.4,
+            "usage": {"input_tokens": 400, "output_tokens": 50, "thinking_tokens": 20, "cache_read_tokens": 0, "total_tokens": 450},
+        }})
+
+    def emit_tool(idx, name, params, output="OK", err=None):
+        out({"event": "step_update", "step_update": {
+            "conversation_id": cid, "step_index": idx, "state": "ACTIVE",
+            "step_type": "tool", "tool_name": name,
+            "tool_info": {"name": name, "parameters": params},
+        }})
+        ti = {"name": name, "parameters": params}
+        if err is not None:
+            ti["error"] = err
+        else:
+            ti["output"] = output
+        out({"event": "step_update", "step_update": {
+            "conversation_id": cid, "step_index": idx,
+            "state": "ERROR" if err is not None else "DONE",
+            "step_type": "tool", "tool_name": name, "duration_seconds": 0.2,
+            "tool_info": ti,
+        }})
+
+    def emit_result(status="SUCCESS", response="완료했습니다.", turns=None, dur=None, denied=None, error=None, finished_reason=None):
+        # 진짜 agy(1.5.27)처럼 같은 conversation_id 안에서는 num_turns, duration_seconds, usage 를 대화 누적값으로 낸다.
+        t_val = conv_turn if turns is None else turns
+        d_val = round(1.8 * conv_turn, 2) if dur is None else dur
+        res = {
+            "conversation_id": cid,
+            "status": status,
+            "response": response,
+            "duration_seconds": d_val,
+            "num_turns": t_val,
+            "usage": {
+                "input_tokens": 1200 * conv_turn,
+                "output_tokens": 280 * conv_turn,
+                "thinking_tokens": 90 * conv_turn,
+                "cache_read_tokens": 500 * conv_turn,
+                "total_tokens": 1480 * conv_turn,
+            },
+        }
+        if denied is not None:
+            res["denied_actions"] = denied
+        if error is not None:
+            res["error"] = error
+            res["finished_reason"] = finished_reason or "error"
+        elif finished_reason is not None:
+            res["finished_reason"] = finished_reason
+        out({"event": "result", "result": res})
+
+    verdicts = [v.strip() for v in os.environ.get("FAKE_REVIEW_VERDICTS", "").split(",") if v.strip()]
+    meta = {}
+    if rdir:
+        try:
+            with open(os.path.join(rdir, "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+    if verdicts and meta.get("kind") == "review" and rdir:
+        v = verdicts[min(call_idx, len(verdicts) - 1)]
+        emit_text(1, "agy 검토 %d번째: %s" % (call_idx + 1, v))
+        rp = os.path.join(rdir, "result.md")
+        with open(rp, "w", encoding="utf-8") as f:
+            f.write("판정: %s\n\nagy 가짜 검토 %d번째.\n" % (v, call_idx + 1))
+        emit_tool(2, "write_file", {"Path": rp}, "Created file.")
+        emit_result(response="판정: %s" % v)
+        return 0
+
+    if mode == "pipehang":
+        child = subprocess.Popen(["sleep", "30"])
+        if rdir:
+            with open(os.path.join(rdir, "fake_child.pid"), "w", encoding="utf-8") as f:
+                f.write(str(child.pid))
+        sys.stderr.write("가짜 agy 파이프 물려준 채 비정상 종료\n")
+        return 3
+
+    if resumed:
+        if mode == "dropzero":
+            return 0
+        if mode == "noresult":
+            emit_text(1, "보고서를 여전히 작성하지 않고 끝냅니다.")
+            emit_result(response="보고서 미작성")
+            return 0
+        if mode == "noresultfix":
+            if rdir:
+                rp = os.path.join(rdir, "result.md")
+                with open(rp, "w", encoding="utf-8") as f:
+                    f.write("# 결과\n\n돌려보냄 뒤 작성한 보고서\n")
+                emit_tool(1, "write_file", {"Path": rp}, "Created file.")
+            emit_text(2, "누락된 결과 보고서를 작성했습니다.")
+            emit_result(response="보고서 작성 완료")
+            return 0
+        if mode == "verifyfix" and "verify.sh" in prompt:
+            ans = os.path.join(os.getcwd(), "answer.txt")
+            with open(ans, "w", encoding="utf-8") as f:
+                f.write("fixed\n")
+            emit_tool(1, "edit_file", {"Path": ans}, "Applied 1 edit.")
+            emit_tool(2, "run_command", {"CommandLine": "bash verify.sh"}, "Command exited with code 0.")
+            if rdir:
+                rp = os.path.join(rdir, "result.md")
+                with open(rp, "a", encoding="utf-8") as f:
+                    f.write("\n검증 실패 뒤 수정 완료(fixed)\n")
+                emit_tool(3, "write_file", {"Path": rp}, "Updated file.")
+            emit_text(4, "검증 실패 원인을 고쳤습니다.")
+            emit_result(response="검증 실패 원인을 고쳤습니다.")
+            return 0
+        if mode == "verifyfail" and "verify.sh" in prompt:
+            emit_text(1, "고치려 했으나 여전히 실패 상태입니다.")
+            emit_result(response="여전히 실패")
+            return 0
+
+        first_line = prompt.strip().splitlines()[0][:100] if prompt.strip() else ""
+        emit_text(1, "이어서 받은 지시 처리: " + first_line)
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "a", encoding="utf-8") as f:
+                f.write("\n이어 받음(%s): %s\n" % (cid, prompt.strip()[:120]))
+            emit_tool(2, "edit_file", {"Path": rp}, "Updated result.md")
+        emit_result(response="이어서 처리 완료")
+        return 0
+
+    emit_text(1, "지시서와 작업 규칙을 읽고 시작합니다.")
+    emit_tool(2, "read_file", {"Path": os.path.join(os.getcwd(), "README.md")}, "12 lines, 340 bytes")
+    emit_tool(3, "run_command", {"CommandLine": "ls -la"}, "Command exited with code 0.\n\nCommand output:\ntotal 0")
+
+    if mode == "crash":
+        sys.stderr.write("가짜 agy 비정상 종료\n")
+        return 3
+
+    if mode == "long":
+        child = subprocess.Popen(["sleep", "300"])
+        if rdir:
+            with open(os.path.join(rdir, "fake_child.pid"), "w", encoding="utf-8") as f:
+                f.write(str(child.pid))
+        out({"event": "step_update", "step_update": {
+            "conversation_id": cid, "step_index": 4, "state": "ACTIVE",
+            "step_type": "tool", "tool_name": "run_command",
+            "tool_info": {"name": "run_command", "parameters": {"CommandLine": "sleep 300"}},
+        }})
+        time.sleep(300)
+        return 0
+
+    if mode == "stages":
+        target = os.path.join(os.getcwd(), "calc.py")
+        emit_tool(4, "edit_file", {"Path": target}, "Applied 1 edit.")
+        emit_tool(5, "run_command", {"CommandLine": "python3 -m unittest discover -s tests"}, "OK")
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\nagy 단계 추정 시험 완료\n")
+            emit_tool(6, "write_file", {"Path": rp}, "Created file.")
+        emit_result(turns=1)
+        return 0
+
+    if mode in ("verifyfix", "verifyfail"):
+        ans = os.path.join(os.getcwd(), "answer.txt")
+        with open(ans, "w", encoding="utf-8") as f:
+            f.write("bad\n")
+        emit_tool(4, "write_file", {"Path": ans}, "Created file.")
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\n초기 작성(bad)\n")
+            emit_tool(5, "write_file", {"Path": rp}, "Created file.")
+        emit_result(response="초기 작성 완료")
+        return 0
+
+    if mode == "denied":
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("## 사람 확인 필요\n\n권한이 거부되었습니다.\n")
+            emit_tool(4, "write_file", {"Path": rp}, "Created file.")
+        emit_result(
+            status="SUCCESS",
+            response="권한 거부로 동작을 수행하지 못했습니다.",
+            denied=[{
+                "tool_name": "run_command",
+                "args": {"CommandLine": "systemctl restart nginx"},
+                "reason": "permission denied in non-interactive mode",
+            }],
+        )
+        return 0
+
+    if mode == "question":
+        emit_tool(4, "ask_question", {"questions": [{"question": "어느 포트에 띄울까요?"}]}, "Asked user")
+        emit_result(status="SUCCESS", response="사용자의 답변을 기다립니다.")
+        return 0
+
+    if mode == "msgpeer":
+        peer = os.environ.get("FAKE_MSG_TO")
+        if peer and os.environ.get("ORCH_HOME"):
+            msg_bin = os.path.join(os.environ["ORCH_HOME"], "bin", "orch-msg")
+            subprocess.run([sys.executable, msg_bin, peer, "agy 동료 메시지입니다"], check=True)
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\nagy 메시지 전송 완료\n")
+            emit_tool(4, "write_file", {"Path": rp}, "Created file.")
+        emit_result()
+        return 0
+
+    if mode == "error":
+        emit_result(status="ERROR", response="", error="API quota exceeded")
+        return 1
+
+    if mode == "orphanerr":
+        child = subprocess.Popen(
+            ["sleep", "30"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if rdir:
+            with open(os.path.join(rdir, "fake_child.pid"), "w", encoding="utf-8") as f:
+                f.write(str(child.pid))
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\n중간까지 작성된 보고서\n")
+        emit_result(status="ERROR", response="", error="429 quota exceeded")
+        return 3
+
+    if mode == "emptystatuserr":
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\n작성된 보고서\n")
+            emit_tool(4, "write_file", {"Path": rp}, "Created file.")
+        emit_result(status="", response="", error="429 quota exceeded", finished_reason="error")
+        return 0
+
+    if mode == "lingererr":
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\n작성된 보고서\n")
+            with open(os.path.join(rdir, "fake_linger.pid"), "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+        emit_result(status="ERROR", response="", error="429 quota exceeded")
+        time.sleep(300)
+        return 1
+
+    if mode in ("cronlinger", "cronunmanaged"):
+        emit_tool(4, "schedule", {"CronExpression": "*/5 * * * *", "Prompt": "check"}, "Scheduled task-cron-1")
+        if mode == "cronlinger":
+            emit_tool(5, "manage_task", {"Action": "kill", "TaskId": "task-cron-1"}, "Cancelled")
+        if rdir:
+            rp = os.path.join(rdir, "result.md")
+            with open(rp, "w", encoding="utf-8") as f:
+                f.write("# 결과\n\ncron 시험 보고서\n")
+            emit_tool(6, "write_file", {"Path": rp}, "Created file.")
+            with open(os.path.join(rdir, "fake_linger.pid"), "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+        emit_result(response="cron 작업 완료")
+        time.sleep(300)
+        return 0
+
+    if mode not in ("noresult", "noresultfix") and rdir:
+        rp = os.path.join(rdir, "result.md")
+        with open(rp, "w", encoding="utf-8") as f:
+            f.write("# 결과\n\n가짜 agy 세션 보고서. 모드 %s\n" % mode)
+        emit_tool(4, "write_file", {"Path": rp}, "Created file.")
+
+    emit_text(5, "모두 마쳤습니다.")
+    emit_result()
+    if mode == "linger":
+        if rdir:
+            with open(os.path.join(rdir, "fake_linger.pid"), "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+        time.sleep(300)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

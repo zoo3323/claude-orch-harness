@@ -1,0 +1,55 @@
+{
+ "meta": {
+  "desc": "관제 화면을 여러 일에 쓰게 범용으로 바꾸기",
+  "id": "general-ui-0293",
+  "server": "gpu-c",
+  "name": "general-ui",
+  "task": "5",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-003428027327",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-2400"
+ },
+ "status": {
+  "id": "general-ui-0293",
+  "state": "running",
+  "pid": 40015,
+  "started_at": "@-2400",
+  "updated_at": "@-20",
+  "ended_at": null,
+  "last_activity_at": "@-20",
+  "current": "headless 크롬으로 760px 화면 찍어 간격 확인",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "테스트",
+  "stage_since": "@-90",
+  "bounces": 0
+ },
+ "brief": "# 과제: 관제 화면과 하네스를 범용으로\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-2400",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: headless 크롬으로 760px 화면 찍어 간격 확인"
+  }
+ ]
+}

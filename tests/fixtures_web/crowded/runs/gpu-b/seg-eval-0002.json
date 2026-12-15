@@ -1,0 +1,57 @@
+{
+ "meta": {
+  "id": "seg-eval-0002",
+  "server": "gpu-b",
+  "name": "seg-eval",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-002940928880",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-1800"
+ },
+ "status": {
+  "id": "seg-eval-0002",
+  "state": "waiting",
+  "pid": null,
+  "started_at": "@-1800",
+  "updated_at": "@-600",
+  "ended_at": "@-600",
+  "last_activity_at": "@-600",
+  "current": "평가 끝, 결과 위치 질문",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": 0,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [
+   {
+    "ts": "@-600",
+    "kind": "question",
+    "text": "평가 결과 표를 보고서의 어느 절에 넣을지 알려 주세요"
+   }
+  ]
+ },
+ "brief": "# seg-eval\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-1800",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

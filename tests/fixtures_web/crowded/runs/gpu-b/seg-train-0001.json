@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "seg-train-0001",
+  "server": "gpu-b",
+  "name": "seg-train-long-name-v3",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": true,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-000927205510",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-9000"
+ },
+ "status": {
+  "id": "seg-train-0001",
+  "state": "running",
+  "pid": 40014,
+  "started_at": "@-9000",
+  "updated_at": "@-30",
+  "ended_at": null,
+  "last_activity_at": "@-30",
+  "current": "학습 88/200 에폭, val mIoU 0.704, 다음 검증까지 약 12분 남음",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# seg-train-long-name-v3\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-9000",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

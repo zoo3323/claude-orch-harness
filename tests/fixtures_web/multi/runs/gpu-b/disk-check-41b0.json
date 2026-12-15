@@ -1,0 +1,55 @@
+{
+ "meta": {
+  "desc": "gpu-b 디스크에서 지워도 되는 캐시 찾기",
+  "id": "disk-check-41b0",
+  "server": "gpu-b",
+  "name": "disk-check",
+  "task": null,
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-002705514510",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-1500"
+ },
+ "status": {
+  "id": "disk-check-41b0",
+  "state": "done",
+  "pid": null,
+  "started_at": "@-1500",
+  "updated_at": "@-1200",
+  "ended_at": "@-1200",
+  "last_activity_at": "@-1200",
+  "current": "지울 수 있는 캐시 38GB 목록 작성",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": 0,
+  "result_present": true,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "검증",
+  "stage_since": "@-1250",
+  "bounces": 0
+ },
+ "brief": "# 디스크\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-1500",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: 지울 수 있는 캐시 38GB 목록 작성"
+  }
+ ]
+}

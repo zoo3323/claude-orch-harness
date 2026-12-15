@@ -1,0 +1,34 @@
+{
+ "tasks": [
+  {
+   "id": "0",
+   "title": "하네스 구축",
+   "state": "done",
+   "note": "",
+   "runs": []
+  },
+  {
+   "id": "1",
+   "title": "분할 모델 v3 학습과 평가",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "seg-train-0001"
+   ]
+  },
+  {
+   "id": "2",
+   "title": "자료 라벨 정리",
+   "state": "hold",
+   "note": "보류",
+   "runs": []
+  },
+  {
+   "id": "3",
+   "title": "보고서",
+   "state": "todo",
+   "note": "",
+   "runs": []
+  }
+ ]
+}

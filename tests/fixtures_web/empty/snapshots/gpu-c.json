@@ -1,0 +1,25 @@
+{
+ "server": "gpu-c",
+ "host": "gpu-c",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.340",
+ "resources": {
+  "cpu_pct": 18.2,
+  "load1": 1.4,
+  "cores": 16,
+  "mem_used_gb": 9.3,
+  "mem_total_gb": 15.5,
+  "disk_free_gb": 154.0,
+  "disk_total_gb": 915.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 3060",
+   "util_pct": 3,
+   "mem_used_mb": 412,
+   "mem_total_mb": 12288,
+   "temp_c": 44,
+   "procs": []
+  }
+ },
+ "runs": []
+}

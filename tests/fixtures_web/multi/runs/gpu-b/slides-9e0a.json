@@ -1,0 +1,61 @@
+{
+ "meta": {
+  "desc": "12월 발표 자료 초안 만들기",
+  "id": "slides-9e0a",
+  "server": "gpu-b",
+  "name": "slides",
+  "task": "6",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-000676910619",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-3000"
+ },
+ "status": {
+  "id": "slides-9e0a",
+  "state": "waiting",
+  "pid": null,
+  "started_at": "@-3000",
+  "updated_at": "@-900",
+  "ended_at": "@-900",
+  "last_activity_at": "@-900",
+  "current": "발표 자료 초안 12장 끝, 그림 출처 질문",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": 0,
+  "result_present": true,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [
+   {
+    "ts": "@-900",
+    "kind": "question",
+    "text": "3장 그림을 외부 자료에서 가져와도 되는지 알려 주세요"
+   }
+  ],
+  "stage": "검증",
+  "stage_since": "@-950",
+  "bounces": 0
+ },
+ "brief": "# 발표\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-3000",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: 발표 자료 초안 12장 끝, 그림 출처 질문"
+  }
+ ]
+}

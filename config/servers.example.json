@@ -1,0 +1,6 @@
+{
+ "servers": [
+  {"key": "gpu-a", "label": "gpu-a", "ssh": null, "gpu": "지휘 세션이 도는 이 컴퓨터", "sandbox": false},
+  {"key": "gpu-b", "label": "gpu-b", "ssh": "user@192.0.2.12", "gpu": "ssh 로 닿는 두 번째 서버(없으면 이 줄을 지운다)", "sandbox": false}
+ ]
+}

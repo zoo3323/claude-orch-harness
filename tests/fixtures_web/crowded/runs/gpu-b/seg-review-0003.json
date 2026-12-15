@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "seg-review-0003",
+  "server": "gpu-b",
+  "name": "seg-review",
+  "task": "research-1",
+  "kind": "review",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-002720108277",
+  "sandbox": true,
+  "review_of": "seg-train-0001",
+  "created_at": "@-400"
+ },
+ "status": {
+  "id": "seg-review-0003",
+  "state": "running",
+  "pid": 40015,
+  "started_at": "@-400",
+  "updated_at": "@-30",
+  "ended_at": null,
+  "last_activity_at": "@-30",
+  "current": "학습 설정 파일 읽는 중",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# seg-review\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-400",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

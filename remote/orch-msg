@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""다른 작업 세션에게 말하기. 각 서버 ~/.orch/bin/ 에 배포된다.
+
+    orch-msg <받는 run_id> "내용"
+    orch-msg <받는 run_id> --file 경로      (- 면 표준 입력)
+    orch-msg <받는 run_id> --kind question "내용"
+
+보내는 쪽은 환경 변수 ORCH_RUN_ID(와 ORCH_RUN_DIR)로 안다. 이 도구는 자기 실행 폴더의
+outbox/NNN.json 에 적고 자기 events.jsonl 에 msg(보냄) 한 줄을 남기기만 한다. 지휘 서버의 중계가
+몇 초 안에 가져가 받는 세션의 inbox 에 넣는다. 받는 세션이 쉬고 있으면 깨워 잇고, 일하는 중이면
+지금 턴 뒤에 이어진다. 답은 이 세션의 inbox 로 오고, 이 세션이 쉬고 있으면 그때 깨워진다.
+받는 세션이 없거나 보관됐으면 그 사실이 이 세션에게 메시지로 돌아온다.
+"""
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+MAX_CHARS = 30000
+KINDS = ("msg", "question", "answer", "note")
+
+
+def load_run_module():
+    path = os.path.join(HERE, "orch-run")
+    loader = importlib.machinery.SourceFileLoader("orch_run", path)
+    spec = importlib.util.spec_from_loader("orch_run", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+R = load_run_module()
+
+
+def die(msg, code=2):
+    sys.stderr.write("orch-msg: %s\n" % msg)
+    sys.exit(code)
+
+
+def main(argv):
+    args = argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    to = args.pop(0)
+    kind = "msg"
+    path = None
+    rest = []
+    while args:
+        a = args.pop(0)
+        if a == "--file":
+            if not args:
+                die("--file 뒤에 경로가 필요함")
+            path = args.pop(0)
+        elif a == "--kind":
+            if not args:
+                die("--kind 뒤에 종류가 필요함")
+            kind = args.pop(0)
+        else:
+            rest.append(a)
+    if kind not in KINDS:
+        die("kind 는 %s 가운데 하나" % ", ".join(KINDS))
+    if not R.ID_RE.match(to):
+        die("받는 쪽은 run_id(<이름>-<16진 4자리>)여야 함: %r" % to)
+    me = os.environ.get("ORCH_RUN_ID") or ""
+    if not R.ID_RE.match(me):
+        die("ORCH_RUN_ID 가 없음. 하네스가 띄운 작업 세션 안에서만 쓴다")
+    if to == me:
+        die("자기 자신에게는 보내지 않음")
+    rdir = os.environ.get("ORCH_RUN_DIR") or os.path.join(R.runs_dir(), me)
+    if not os.path.isdir(rdir):
+        die("실행 폴더가 없음: %s" % rdir)
+    if path:
+        try:
+            text = sys.stdin.read() if path == "-" else open(os.path.expanduser(path), encoding="utf-8").read()
+        except OSError as e:
+            die("파일을 읽지 못함: %s" % e)
+    else:
+        text = " ".join(rest)
+    if not text.strip():
+        die("보낼 내용이 비었음")
+    if len(text) > MAX_CHARS:
+        die("너무 김(%d자). %d자 안으로 줄이거나 요약하고, 긴 자료는 파일 경로를 알려 준다" % (len(text), MAX_CHARS))
+    ob = os.path.join(rdir, "outbox")
+    os.makedirs(ob, exist_ok=True)
+    fd = os.open(os.path.join(rdir, ".outbox.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        nums = [int(n.split(".")[0]) for n in os.listdir(ob) if re.match(r"^\d{3,}\.json$", n)]
+        name = "%03d.json" % (max(nums, default=0) + 1)
+        msg = {"to": to, "from": me, "from_server": os.environ.get("ORCH_SERVER") or R.server_key(),
+               "ts": R.now(), "text": text}
+        if kind != "msg":
+            msg["kind"] = kind
+        R.write_json(os.path.join(ob, name), msg)
+        R.msg_event(rdir, "out", to, text, ts=msg["ts"])
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    print("보냄: %s 에게(outbox/%s). 지휘 서버의 중계가 몇 초 안에 전달한다. 답은 이 세션의 inbox 로 오며, "
+          "이 턴을 끝내면 답이 왔을 때 이어서 깨워진다." % (to, name))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

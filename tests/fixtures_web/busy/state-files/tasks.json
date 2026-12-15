@@ -1,0 +1,49 @@
+{
+ "tasks": [
+  {
+   "id": "0",
+   "title": "하네스 구축",
+   "state": "doing",
+   "note": "A, B, C 동시 진행",
+   "runs": [
+    "web-ui-7c1e",
+    "hooks-0b42",
+    "review-a-91c3"
+   ]
+  },
+  {
+   "id": "1",
+   "title": "분류 모델 v3 학습과 평가",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "bench-train-a19f",
+    "bench-eval-3d07",
+    "data-split-55aa"
+   ]
+  },
+  {
+   "id": "2",
+   "title": "자료 라벨 정리",
+   "state": "hold",
+   "note": "자료가 오기 전까지 보류",
+   "runs": []
+  },
+  {
+   "id": "3",
+   "title": "문헌 정리",
+   "state": "done",
+   "note": "",
+   "runs": [
+    "lit-survey-1a2b"
+   ]
+  },
+  {
+   "id": "4",
+   "title": "자원 측정 벤치",
+   "state": "todo",
+   "note": "",
+   "runs": []
+  }
+ ]
+}

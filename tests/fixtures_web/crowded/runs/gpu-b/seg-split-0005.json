@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "seg-split-0005",
+  "server": "gpu-b",
+  "name": "seg-split",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-003310078796",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-6000"
+ },
+ "status": {
+  "id": "seg-split-0005",
+  "state": "stopped",
+  "pid": null,
+  "started_at": "@-6000",
+  "updated_at": "@-5800",
+  "ended_at": "@-5800",
+  "last_activity_at": "@-5800",
+  "current": "orch stop 으로 멈춤",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": 0,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# seg-split\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-6000",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

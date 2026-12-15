@@ -1,0 +1,6 @@
+{
+ "pair_max_rounds": 6,
+ "wake_max": 10,
+ "review_rounds": 3,
+ "relay_interval": 3
+}

@@ -1,0 +1,332 @@
+{
+ "server": "gpu-b",
+ "host": "gpu-b",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.332",
+ "resources": {
+  "cpu_pct": 41.0,
+  "load1": 6.2,
+  "cores": 16,
+  "mem_used_gb": 14.8,
+  "mem_total_gb": 31.0,
+  "disk_free_gb": 97.0,
+  "disk_total_gb": 457.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 5080",
+   "util_pct": 87,
+   "mem_used_mb": 11820,
+   "mem_total_mb": 16303,
+   "temp_c": 71,
+   "procs": [
+    {
+     "pid": 22811,
+     "mem_mb": 11300,
+     "ours": true
+    }
+   ]
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "id": "seg-train-0001",
+    "server": "gpu-b",
+    "name": "seg-train-long-name-v3",
+    "task": "research-1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": true,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-000927205510",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-9000"
+   },
+   "status": {
+    "id": "seg-train-0001",
+    "state": "running",
+    "pid": 40014,
+    "started_at": "@-9000",
+    "updated_at": "@-30",
+    "ended_at": null,
+    "last_activity_at": "@-30",
+    "current": "학습 88/200 에폭, val mIoU 0.704, 다음 검증까지 약 12분 남음",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-9000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "seg-eval-0002",
+    "server": "gpu-b",
+    "name": "seg-eval",
+    "task": "research-1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-002940928880",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-1800"
+   },
+   "status": {
+    "id": "seg-eval-0002",
+    "state": "waiting",
+    "pid": null,
+    "started_at": "@-1800",
+    "updated_at": "@-600",
+    "ended_at": "@-600",
+    "last_activity_at": "@-600",
+    "current": "평가 끝, 결과 위치 질문",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": 0,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [
+     {
+      "ts": "@-600",
+      "kind": "question",
+      "text": "평가 결과 표를 보고서의 어느 절에 넣을지 알려 주세요"
+     }
+    ]
+   },
+   "recent_events": [
+    {
+     "ts": "@-1800",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "seg-review-0003",
+    "server": "gpu-b",
+    "name": "seg-review",
+    "task": "research-1",
+    "kind": "review",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-002720108277",
+    "sandbox": true,
+    "review_of": "seg-train-0001",
+    "created_at": "@-400"
+   },
+   "status": {
+    "id": "seg-review-0003",
+    "state": "running",
+    "pid": 40015,
+    "started_at": "@-400",
+    "updated_at": "@-30",
+    "ended_at": null,
+    "last_activity_at": "@-30",
+    "current": "학습 설정 파일 읽는 중",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-400",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "seg-aug-0004",
+    "server": "gpu-b",
+    "name": "seg-aug",
+    "task": "research-1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-003976495461",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-7000"
+   },
+   "status": {
+    "id": "seg-aug-0004",
+    "state": "done",
+    "pid": null,
+    "started_at": "@-7000",
+    "updated_at": "@-5000",
+    "ended_at": "@-5000",
+    "last_activity_at": "@-5000",
+    "current": "증강 자료 1.2만 장 만들기 끝",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": 0,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-7000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "seg-split-0005",
+    "server": "gpu-b",
+    "name": "seg-split",
+    "task": "research-1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-003310078796",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-6000"
+   },
+   "status": {
+    "id": "seg-split-0005",
+    "state": "stopped",
+    "pid": null,
+    "started_at": "@-6000",
+    "updated_at": "@-5800",
+    "ended_at": "@-5800",
+    "last_activity_at": "@-5800",
+    "current": "orch stop 으로 멈춤",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": 0,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-6000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "seg-infer-0006",
+    "server": "gpu-b",
+    "name": "seg-infer",
+    "task": "research-1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-002297792405",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-5"
+   },
+   "status": {
+    "id": "seg-infer-0006",
+    "state": "starting",
+    "pid": 40014,
+    "started_at": "@-5",
+    "updated_at": "@-30",
+    "ended_at": null,
+    "last_activity_at": "@-30",
+    "current": "",
+    "turns": 5,
+    "cost_usd": 0.5,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-5",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-30",
+     "kind": "tool",
+     "summary": "Bash: ls"
+    }
+   ]
+  }
+ ]
+}

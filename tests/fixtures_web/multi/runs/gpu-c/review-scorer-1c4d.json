@@ -1,0 +1,55 @@
+{
+ "meta": {
+  "desc": "scorer 결과 검토",
+  "id": "review-scorer-1c4d",
+  "server": "gpu-c",
+  "name": "review-scorer",
+  "task": "1",
+  "kind": "review",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-003091827156",
+  "sandbox": true,
+  "review_of": "scorer-8f0b",
+  "created_at": "@-6"
+ },
+ "status": {
+  "id": "review-scorer-1c4d",
+  "state": "starting",
+  "pid": 40018,
+  "started_at": "@-6",
+  "updated_at": "@-20",
+  "ended_at": null,
+  "last_activity_at": "@-20",
+  "current": "",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "조사",
+  "stage_since": "@-6",
+  "bounces": 0
+ },
+ "brief": "# 검토\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  },
+  {
+   "ts": "@-6",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  }
+ ]
+}

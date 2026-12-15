@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# 지휘 세션을 연다. 저장소 폴더로 가서 "지금 상태를 표로 보고" 첫 지시와 함께 claude 를 띄운다.
+#
+#   bin/orch-claude                 # 첫 지시와 함께 새 지휘 세션
+#   bin/orch-claude --no-brief      # 첫 지시 없이
+#   bin/orch-claude -c              # 지난 지휘 세션 잇기(첫 지시 없음)
+#   bin/orch-claude --model opus    # 그 밖의 인자는 claude 에 그대로 넘긴다
+#
+# 환경 변수
+#   ORCH_DIR     저장소 위치(기본: 이 스크립트의 윗 폴더)
+#   ORCH_CLAUDE  claude 실행 파일(기본: PATH 의 claude, 없으면 ~/.local/bin/claude)
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+ORCH_DIR="${ORCH_DIR:-$(dirname "$here")}"
+BRIEF_PROMPT="STATE.md 와 bin/orch ls, 현재 돌아가는 작업을 확인하고 지금 상태를 표로 짧게 보고해 줘."
+
+claude_bin="${ORCH_CLAUDE:-}"
+if [ -z "$claude_bin" ]; then
+  claude_bin="$(command -v claude || true)"
+  [ -n "$claude_bin" ] || claude_bin="$HOME/.local/bin/claude"
+fi
+if [ ! -x "$claude_bin" ]; then
+  echo "orch-claude: claude 를 찾지 못했습니다. Claude Code CLI 를 설치하거나 ORCH_CLAUDE 로 경로를 주세요." >&2
+  exit 127
+fi
+
+cd "$ORCH_DIR"
+
+use_brief=1
+args=()
+while [ "$#" -gt 0 ]; do
+  a="$1"
+  shift
+  case "$a" in
+    --no-brief)
+      use_brief=0
+      ;;
+    -c|--continue|-r|--resume|--resume=*|-p|--print|-p=*|--print=*|-h|--help)
+      use_brief=0
+      args+=("$a")
+      ;;
+    --model|--effort|--agent|--settings|--add-dir|--append-system-prompt|--permission-mode|--system-prompt)
+      args+=("$a")
+      if [ "$#" -gt 0 ]; then
+        args+=("$1")
+        shift
+      fi
+      ;;
+    -*)
+      args+=("$a")
+      ;;
+    *)
+      use_brief=0
+      args+=("$a")
+      ;;
+  esac
+done
+
+if [ "$use_brief" -eq 1 ]; then
+  exec "$claude_bin" ${args[@]+"${args[@]}"} "$BRIEF_PROMPT"
+else
+  exec "$claude_bin" ${args[@]+"${args[@]}"}
+fi

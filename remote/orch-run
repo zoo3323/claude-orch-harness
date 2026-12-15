@@ -1,0 +1,2247 @@
+#!/usr/bin/env python3
+"""작업 세션 실행기. 각 서버 ~/.orch/bin/ 에 배포된다.
+
+하위 명령:
+  spawn <id>      표준 입력의 tar 를 실행 폴더로 풀고, settings.json 이 claude 에 읽히는지
+                  확인한 뒤(안 읽히면 종료 코드 6), 떨어진 실행기를 띄운다
+  send <id>       표준 입력의 글을 inbox/NNN.md 로 두고, 쉬고 있으면 --resume 으로 잇는다
+  stop <id>       실행 중인 프로세스 묶음 전체를 끝내고 stopped 로 둔다
+  status <id>     status.json (죽은 실행기 보정 포함)
+  diff <id>       검토용 바뀐 내용 (git diff 또는 보고서가 말한 파일 목록)
+  pack <id>       raw.jsonl 을 뺀 실행 폴더를 tar 로 표준 출력에 낸다
+  rm <id>         실행 폴더를 지운다(실행 중이면 거절)
+  deliver <id>    표준 입력 JSON({from, kind, text, body, allow_wake})으로 메시지를 inbox 에 넣고
+                  events 에 msg(받음)를 남긴다. 쉬고 있으면 잇는다(send 와 같음)
+  msg-event <id>  표준 입력 JSON({dir, peer, text})으로 events 에 msg 한 줄을 남긴다
+  human <id>      표준 입력 JSON({kind, text})을 status.json 의 needs_human 에 더한다
+  ack <id>        표준 입력 JSON({all})으로 needs_human 을 비운다(all 이 아니면 권한 거부만). 도는 중에도 통한다
+  outbox-ack <id> <파일>  표준 입력 JSON 을 outbox/<파일> 의 relay 필드로 적는다(중계가 처리함)
+  _supervise <id> 내부용. 실제로 claude 를 돌리는 떨어진 프로세스
+
+환경 변수: ORCH_HOME(기본 ~/.orch), ORCH_CLAUDE_BIN(기본 claude 위치), ORCH_AGY_BIN(기본 agy 위치).
+"""
+import datetime
+import fcntl
+import io
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+
+AGENT_VERSION = 1
+END_STATES = ("waiting", "done", "failed", "stopped")
+LIVE_STATES = ("starting", "running")
+STATUS_LOCK = ".status.lock"
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*-[0-9a-f]{4}$")
+
+
+# ---------------------------------------------------------------- 공통 도구
+
+def now():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def orch_home():
+    return os.path.abspath(os.path.expanduser(os.environ.get("ORCH_HOME") or "~/.orch"))
+
+
+def runs_dir():
+    return os.path.join(orch_home(), "runs")
+
+
+def run_dir(run_id):
+    if not ID_RE.match(run_id or ""):
+        die("잘못된 run_id: %r" % run_id)
+    return os.path.join(runs_dir(), run_id)
+
+
+def die(msg, code=1):
+    sys.stderr.write("orch-run: %s\n" % msg)
+    sys.exit(code)
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data, mode=None):
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    if mode is not None:
+        os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def one_line(text, limit=200):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def server_key():
+    if os.environ.get("ORCH_SERVER"):
+        return os.environ["ORCH_SERVER"]
+    d = read_json(os.path.join(orch_home(), "server.json"), {}) or {}
+    return d.get("key") or os.uname().nodename
+
+
+def claude_bin():
+    b = os.environ.get("ORCH_CLAUDE_BIN")
+    if b:
+        return b
+    for c in (os.path.expanduser("~/.local/bin/claude"), shutil.which("claude")):
+        if c and os.path.exists(c):
+            return c
+    return "claude"
+
+
+def agy_bin():
+    b = os.environ.get("ORCH_AGY_BIN")
+    if b:
+        return b
+    for c in (os.path.expanduser("~/.local/bin/agy"), shutil.which("agy")):
+        if c and os.path.exists(c):
+            return c
+    return "agy"
+
+
+def agy_found():
+    exe = agy_bin()
+    if os.path.sep in exe:
+        return os.path.isfile(exe) and os.access(exe, os.X_OK)
+    return bool(shutil.which(exe))
+
+
+def pid_alive(pid):
+    """pid 가 살아 있고 orch-run 실행기인지."""
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError):
+        return False
+    try:
+        with open("/proc/%d/stat" % int(pid)) as f:
+            if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                return False
+        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+            return b"orch-run" in f.read()
+    except OSError:
+        return True
+
+
+class Lock:
+    """실행 폴더 단위 잠금(.lock 파일, fcntl). name=".status.lock" 은 status.json 읽고 쓰기용으로
+    Stop 훅과 같이 잡는다(두 잠금은 따로라 겹쳐 잡아도 막히지 않는다)."""
+
+    def __init__(self, rdir, name=".lock"):
+        self.path = os.path.join(rdir, name)
+        self.fd = None
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        fcntl.flock(self.fd, fcntl.LOCK_UN)
+        os.close(self.fd)
+
+
+def append_event(rdir, kind, summary, detail=None, extra=None):
+    ev = {"ts": now(), "kind": kind, "summary": one_line(summary, 200)}
+    if extra:
+        ev.update(extra)
+    if detail:
+        detail = str(detail)
+        ev["detail"] = detail if len(detail) <= 4000 else detail[:4000]
+    with open(os.path.join(rdir, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    return ev
+
+
+def new_status(run_id, agent="claude"):
+    t = now()
+    return {
+        "id": run_id, "state": "starting", "pid": None,
+        "started_at": t, "updated_at": t, "ended_at": None,
+        "last_activity_at": t, "current": "시작 중",
+        "turns": 0, "cost_usd": None if agent == "agy" else 0.0, "exit_code": None,
+        "result_present": False,
+        "verify": {"state": "none", "at": None, "detail": ""},
+        "needs_human": [],
+        "stage": "조사", "stage_since": t, "bounces": 0,
+        "run_started_at": t, "active_s": 0,
+    }
+
+
+def ran_span_s(st):
+    """끝난 실행 한 번이 돈 초(run_started_at, 없으면 started_at 부터 ended_at 까지). 모르면 0."""
+    try:
+        a = datetime.datetime.fromisoformat(st.get("run_started_at") or st.get("started_at"))
+        b = datetime.datetime.fromisoformat(st.get("ended_at"))
+        return max(0, int((b - a).total_seconds()))
+    except (TypeError, ValueError):
+        return 0
+
+
+def result_present(rdir):
+    p = os.path.join(rdir, "result.md")
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            return bool(f.read().strip())
+    except OSError:
+        return False
+
+
+def load_status(rdir, fix=True):
+    """status.json 을 읽고, 실행기가 죽었는데 running 이면 failed 로 고친다."""
+    st = read_json(os.path.join(rdir, "status.json"))
+    if st is None:
+        return None
+    if fix and st.get("state") in LIVE_STATES and not pid_alive(st.get("pid")) and not just_started(st):
+        with Lock(rdir):
+            st = read_json(os.path.join(rdir, "status.json")) or st
+            if st.get("state") in LIVE_STATES and not pid_alive(st.get("pid")) and not just_started(st):
+                st["state"] = "failed"
+                st["ended_at"] = st["updated_at"] = now()
+                st["current"] = "실행기가 사라짐"
+                st["result_present"] = result_present(rdir)
+                with Lock(rdir, STATUS_LOCK):
+                    disk = read_json(os.path.join(rdir, "status.json"), {}) or {}
+                    for k in ("verify", "needs_human", "human_acked"):
+                        if k in disk:
+                            st[k] = disk[k]
+                    write_json(os.path.join(rdir, "status.json"), st)
+                append_event(rdir, "error", "실행기 프로세스가 없어 실패로 고침")
+    return st
+
+
+def just_started(st):
+    """spawn 이 pid 를 적기 전 잠깐의 틈은 죽은 것으로 보지 않는다."""
+    if st.get("pid"):
+        return False
+    try:
+        t = datetime.datetime.fromisoformat(st.get("updated_at"))
+        return (datetime.datetime.now().astimezone() - t).total_seconds() < 30
+    except (TypeError, ValueError):
+        return False
+
+
+def is_ours(pid, run_id):
+    """pid 가 이 세션의 실행기나 그 자식인지(재사용된 pid 를 죽이지 않게)."""
+    try:
+        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+            cl = f.read()
+        if b"orch-run" in cl and run_id.encode() in cl:
+            return True
+        with open("/proc/%d/environ" % int(pid), "rb") as f:
+            return ("ORCH_RUN_ID=%s" % run_id).encode() in f.read().split(b"\0")
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+ACK_KEEP = 500  # human_acked 에 남기는 열쇠 수
+
+
+def human_key(h):
+    return "%s|%s|%s" % (h.get("ts"), h.get("kind"), h.get("text"))
+
+
+def merge_human(status, disk, add_disk_items=True):
+    """디스크의 needs_human 가운데 status 에 없는 것(훅이 더한 것)을 덧붙이고, 비운 항목은 뺀다.
+
+    비운 항목(orch ack, 권한 거부 뒤 스스로 이어 감, 이어진 지시)은 열쇠(ts|kind|text)를 human_acked 에
+    남긴다. 실행기 메모리와 디스크 어느 쪽에 남아 있어도 이 목록에 있으면 되살리지 않는다."""
+    acked = [k for k in disk.get("human_acked") or [] if isinstance(k, str)]
+    for k in status.get("human_acked") or []:
+        if isinstance(k, str) and k not in acked:
+            acked.append(k)
+    acked = acked[-ACK_KEEP:]
+    gone = set(acked)
+    mine = [h for h in status.get("needs_human") or [] if isinstance(h, dict) and human_key(h) not in gone]
+    have = {human_key(h) for h in mine}
+    if add_disk_items:
+        for h in disk.get("needs_human") or []:
+            if isinstance(h, dict) and human_key(h) not in have and human_key(h) not in gone:
+                mine.append(h)
+                have.add(human_key(h))
+    status["needs_human"] = mine
+    if acked:
+        status["human_acked"] = acked
+
+
+def ack_items(status, pick):
+    """status 의 needs_human 가운데 pick(h) 가 참인 것을 빼고 human_acked 에 적는다. 뺀 항목을 돌려준다."""
+    nh = [h for h in status.get("needs_human") or [] if isinstance(h, dict)]
+    out = [h for h in nh if pick(h)]
+    if not out:
+        return []
+    status["needs_human"] = [h for h in nh if not pick(h)]
+    acked = [k for k in status.get("human_acked") or [] if isinstance(k, str)]
+    for h in out:
+        if human_key(h) not in acked:
+            acked.append(human_key(h))
+    status["human_acked"] = acked[-ACK_KEEP:]
+    return out
+
+
+def update_status(rdir, **fields):
+    """다른 쪽(훅)이 고치는 verify 는 디스크 값을 지킨다."""
+    path = os.path.join(rdir, "status.json")
+    with Lock(rdir, STATUS_LOCK):
+        cur = read_json(path, {}) or {}
+        cur.update(fields)
+        cur["updated_at"] = now()
+        write_json(path, cur)
+    return cur
+
+
+def gpu_busy(except_id=None):
+    """이 서버에서 gpu 표시가 된 살아 있는 세션 id."""
+    out = []
+    try:
+        names = os.listdir(runs_dir())
+    except OSError:
+        return out
+    for rid in names:
+        if rid == except_id:
+            continue
+        rd = os.path.join(runs_dir(), rid)
+        meta = read_json(os.path.join(rd, "meta.json"), {}) or {}
+        if not meta.get("gpu"):
+            continue
+        st = load_status(rd) if os.path.exists(os.path.join(rd, "status.json")) else None
+        if st and st.get("state") in LIVE_STATES:
+            out.append(rid)
+    return out
+
+
+def detach(args, rdir):
+    """setsid 로 터미널과 떨어진 실행기를 띄우고 pid 를 돌려준다."""
+    env = clean_env()
+    log = open(os.path.join(rdir, "runner.log"), "ab")
+    p = subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__)] + args,
+        stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+        start_new_session=True, close_fds=True, env=env, cwd=rdir,
+    )
+    log.close()
+    return p.pid
+
+
+def clean_env():
+    env = dict(os.environ)
+    for k in ("TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+              "CLAUDE_CODE_SSE_PORT", "CLAUDE_PROJECT_DIR"):
+        env.pop(k, None)
+    home = os.path.expanduser("~")
+    path = env.get("PATH", "")
+    if home + "/.local/bin" not in path.split(":"):
+        env["PATH"] = home + "/.local/bin:" + path
+    return env
+
+
+# ---------------------------------------------------------------- 하위 명령
+
+def cmd_spawn(run_id):
+    rdir = run_dir(run_id)
+    if os.path.exists(rdir):
+        die("이미 있는 실행 폴더: %s" % run_id)
+    data = sys.stdin.buffer.read()
+    os.makedirs(runs_dir(), exist_ok=True)
+    gl = os.open(os.path.join(runs_dir(), ".gpu.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(gl, fcntl.LOCK_EX)
+    try:
+        tmp = rdir + ".partial"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+            for m in tf.getmembers():
+                if m.name.startswith("/") or ".." in m.name.split("/"):
+                    die("잘못된 tar 항목: %s" % m.name)
+            tf.extractall(tmp)
+        meta = read_json(os.path.join(tmp, "meta.json"))
+        if not meta or meta.get("id") != run_id:
+            shutil.rmtree(tmp, ignore_errors=True)
+            die("meta.json 이 없거나 id 가 다름")
+        if meta.get("gpu"):
+            busy = gpu_busy(except_id=run_id)
+            if busy:
+                shutil.rmtree(tmp, ignore_errors=True)
+                die("gpu 세션이 이미 돌고 있음: %s" % ", ".join(busy), code=4)
+        os.makedirs(os.path.join(tmp, "inbox"), exist_ok=True)
+        fill_placeholders(tmp, rdir, meta)
+        agent = meta.get("agent") or "claude"
+        if agent == "agy":
+            ok, why = check_agy()
+            if not ok:
+                shutil.rmtree(tmp, ignore_errors=True)
+                die("agy 세션을 띄울 수 없음: %s" % why, code=6)
+        else:
+            ok, why = check_settings(os.path.join(tmp, "settings.json"), tmp)
+            if not ok:
+                shutil.rmtree(tmp, ignore_errors=True)
+                die("settings.json 이 claude 에 읽히지 않음: %s" % why, code=6)
+        st = new_status(run_id, agent=agent)
+        write_json(os.path.join(tmp, "status.json"), st)
+        open(os.path.join(tmp, "events.jsonl"), "a").close()
+        os.rename(tmp, rdir)
+        with Lock(rdir):
+            pid = detach(["_supervise", run_id], rdir)
+            update_status(rdir, pid=pid)
+    finally:
+        fcntl.flock(gl, fcntl.LOCK_UN)
+        os.close(gl)
+    print(json.dumps({"ok": True, "id": run_id, "pid": pid}))
+
+
+def fill_placeholders(tmp, rdir, meta):
+    """settings.json, rules.md 의 {{...}} 를 이 서버의 절대 경로로 채운다."""
+    vals = {"{{RUN_DIR}}": rdir, "{{RUN_ID}}": meta.get("id") or "", "{{ORCH_HOME}}": orch_home(),
+            "{{HOME}}": os.path.expanduser("~"), "{{SERVER}}": meta.get("server") or server_key(),
+            "{{CWD}}": os.path.expanduser(meta.get("cwd") or "~")}
+    for name in ("settings.json", "rules.md"):
+        p = os.path.join(tmp, name)
+        if not os.path.exists(p):
+            continue
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        if "{{" not in text:
+            continue
+        for k, v in vals.items():
+            text = text.replace(k, json.dumps(v)[1:-1] if name.endswith(".json") else v)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def check_agy():
+    """이 서버에 agy 실행 파일이 있고 정상 동작(--version)하는지 확인한다."""
+    exe = agy_bin()
+    if not agy_found():
+        return False, "이 서버에 agy 가 설치되어 있지 않음(%s). agy 를 설치·로그인하거나 --agent claude 를 쓰라" % exe
+    try:
+        p = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           env=clean_env(), timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, "agy 실행 확인 실패(%s)" % e
+    if p.returncode != 0:
+        return False, "agy --version 종료 코드 %d: %s" % (
+            p.returncode, one_line(p.stderr.decode("utf-8", "replace"), 150))
+    return True, ""
+
+
+def check_settings(path, workdir):
+    """채운 settings.json 이 이 서버의 claude 에 실제로 읽히는지 본다.
+
+    claude 는 검증에 실패한 설정 파일을 경고 없이 버린다. 그래서
+    `claude --settings <파일> auto-mode config` 의 hard_deny 에 파일의 hard_deny 문장
+    ($defaults 말고)이 모두 들어 있는지 확인한다. 이 명령은 설정 파일을 쓰지 않는다.
+    (통과 여부, 사유) 를 돌려준다. settings.json 이 없으면 확인할 것이 없어 통과.
+    """
+    if not os.path.exists(path):
+        return True, ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+    except (OSError, ValueError) as e:
+        return False, "JSON 이 아님(%s)" % e
+    marks = [h for h in ((settings.get("autoMode") or {}).get("hard_deny") or [])
+             if isinstance(h, str) and h != "$defaults"]
+    if not marks:
+        return False, "확인할 표식(autoMode.hard_deny 의 문장)이 없음"
+    try:
+        p = subprocess.run([claude_bin(), "--settings", path, "auto-mode", "config"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           cwd=workdir, env=clean_env(), timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, "claude auto-mode config 실패(%s)" % e
+    if p.returncode != 0:
+        return False, "claude auto-mode config 종료 코드 %d: %s" % (
+            p.returncode, one_line(p.stderr.decode("utf-8", "replace"), 150))
+    try:
+        got = json.loads(p.stdout.decode("utf-8", "replace")).get("hard_deny") or []
+    except (ValueError, AttributeError):
+        return False, "claude auto-mode config 출력이 JSON 이 아님"
+    missing = [m for m in marks if m not in got]
+    if missing:
+        return False, "hard_deny %d개 가운데 %d개가 빠짐(파일이 조용히 무시된 것으로 봄)" % (len(marks), len(missing))
+    return True, ""
+
+
+def next_inbox_name(rdir):
+    ib = os.path.join(rdir, "inbox")
+    os.makedirs(ib, exist_ok=True)
+    nums = [int(n[:3]) for n in os.listdir(ib) if re.match(r"^\d{3}\.md$", n)]
+    return os.path.join(ib, "%03d.md" % (max(nums, default=0) + 1))
+
+
+def find_msg_id(rdir, msg_id):
+    """inbox 에 이미 같은 메시지 id 로 넣은 것이 있으면 그 파일 이름(NNN.md)."""
+    ib = os.path.join(rdir, "inbox")
+    try:
+        names = sorted(n for n in os.listdir(ib) if re.match(r"^\d{3}\.json$", n))
+    except OSError:
+        return None
+    for n in names:
+        side = read_json(os.path.join(ib, n), {}) or {}
+        if side.get("msg_id") == msg_id:
+            return n[:-5] + ".md"
+    return None
+
+
+def enqueue(rdir, run_id, body, side=None, clear_human=True, allow_wake=True, refuse_stopped=False,
+            on_put=None, msg_id=None):
+    """inbox/NNN.md 에 body 를 두고, 쉬고 있으면 --resume 으로 잇는다. 실행 중이면 실행기가 가져간다.
+
+    실행 중일 때 어떻게 들어가는지는 실행기가 정한다. claude 실행기가 표준 입력을 열어 둔 동안
+    (runner.json 의 stdin_open, 바꾸는 쪽도 .lock 을 잡는다)이면 실행기가 곧 그 턴 안에 써 넣는다
+    (돌려주는 값의 midturn 이 참). 표준 입력을 닫은 뒤(result 뒤 백그라운드 대기 등), agy, 끼어들기를
+    모르는 옛 실행기면 지금처럼 그 claude 가 끝난 뒤 새 턴으로 이어진다(midturn 거짓, queued 참).
+
+    side 는 inbox/NNN.json 으로 같이 두는 정보(보낸 쪽 등). 실행기는 이것을 보고 기록 문구를 정한다.
+    clear_human 이 거짓이면 깨울 때 needs_human 을 비우지 않는다(세션 간 메시지).
+    allow_wake 가 거짓이면 쉬는 세션은 깨우지 않고 아무것도 쓰지 않는다(깨우기 한도).
+    refuse_stopped 가 참이면 멈춘 세션에는 넣지 않는다. on_put 은 넣은 직후(깨우기 전) 부를 함수.
+    msg_id 를 주면 이미 같은 id 로 넣은 것이 있을 때 다시 넣지 않고 그때 넣은 파일 이름을 돌려준다(dup).
+
+    "실행 중이라 줄 세움"은 실행기 프로세스가 살아 있고 상태도 starting/running 일 때만이다. 실행기는
+    .lock 을 잡은 채 남은 inbox 를 보고 끝 상태를 적으므로, 끝 상태가 적힌 뒤 프로세스가 아직 살아 있는
+    틈에 들어온 것은 줄 세우지 않고 새 실행기로 깨운다(그 틈의 메시지가 읽히지 않고 남지 않게)."""
+    with Lock(rdir):
+        if msg_id:
+            got = find_msg_id(rdir, msg_id)
+            if got:
+                return {"ok": True, "id": run_id, "inbox": got, "queued": False, "woke": False, "dup": True}
+        st = load_status(rdir, fix=False) or {}
+        alive = pid_alive(st.get("pid")) and st.get("state") in LIVE_STATES
+        if refuse_stopped and st.get("state") == "stopped" and not alive:
+            return {"ok": False, "id": run_id, "reason": "stopped", "state": st.get("state")}
+        if not alive and not allow_wake:
+            return {"ok": False, "id": run_id, "reason": "wake_limit", "state": st.get("state")}
+        path = next_inbox_name(rdir)
+        if side:
+            write_json(path[:-3] + ".json", side)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        if on_put:
+            on_put()
+        queued = alive
+        if not alive:
+            try:
+                os.unlink(os.path.join(rdir, "stop_requested"))
+            except OSError:
+                pass
+            pid = detach(["_supervise", run_id, "--resume"], rdir)
+            # 경과는 실제로 돈 시간이다. 앞 실행들이 돈 시간을 active_s 에 모으고 이번 실행 시작을 새로 적는다.
+            fields = dict(state="starting", pid=pid, ended_at=None, exit_code=None,
+                          current="이어 받은 지시 시작 중", run_started_at=now(),
+                          active_s=int(st.get("active_s") or 0) + ran_span_s(st))
+            if clear_human:
+                fields["needs_human"] = []
+            update_status(rdir, **fields)
+        midturn = bool(queued and (read_json(os.path.join(rdir, "runner.json"), {}) or {}).get("stdin_open"))
+    return {"ok": True, "id": run_id, "inbox": os.path.basename(path), "queued": queued,
+            "woke": not queued, "midturn": midturn, "state": st.get("state")}
+
+
+def cmd_send(run_id):
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    text = sys.stdin.read()
+    if not text.strip():
+        die("보낼 내용이 비었음")
+    # 멈춘 세션도 사람이 이어 보내면 다시 돈다
+    print(json.dumps(enqueue(rdir, run_id, text)))
+
+
+def has_msg_event(rdir, msg_id, direction):
+    """events.jsonl 끝 2,000줄에 같은 메시지 id 와 방향의 msg 줄이 있는지."""
+    try:
+        with open(os.path.join(rdir, "events.jsonl"), encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-2000:]
+    except OSError:
+        return False
+    for line in lines:
+        if msg_id not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("kind") == "msg" and e.get("msg_id") == msg_id and e.get("dir") == direction:
+            return True
+    return False
+
+
+def msg_event(rdir, direction, peer, text, ts=None, msg_id=None):
+    """세션 간 메시지 한 줄(CONTRACT 6절 msg). direction 은 out(보냄) 또는 in(받음).
+    msg_id 를 주면 줄에 같이 적고, 같은 id 와 방향의 줄이 이미 있으면 다시 쓰지 않는다."""
+    if msg_id and has_msg_event(rdir, msg_id, direction):
+        return None
+    text = str(text or "")
+    first = next((l for l in text.splitlines() if l.strip()), "")
+    ev = {"ts": ts or now(), "kind": "msg", "dir": direction, "peer": peer,
+          "summary": one_line("%s %s: %s" % ("보냄" if direction == "out" else "받음", peer, first), 200)}
+    if text.strip():
+        ev["detail"] = text if len(text) <= 4000 else text[:4000]
+    if msg_id:
+        ev["msg_id"] = msg_id
+    with open(os.path.join(rdir, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    return ev
+
+
+def read_stdin_json():
+    try:
+        d = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        die("표준 입력이 JSON 이 아님")
+    if not isinstance(d, dict):
+        die("표준 입력이 JSON 객체가 아님")
+    return d
+
+
+def cmd_deliver(run_id):
+    """중계(지휘 서버)가 부른다. 메시지를 inbox 에 넣고 받은 쪽 events 에 msg(in)를 남긴다."""
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    d = read_stdin_json()
+    sender = str(d.get("from") or "orchestrator")
+    text = str(d.get("text") or "")
+    body = str(d.get("body") or text)
+    if not body.strip():
+        die("보낼 내용이 비었음")
+    peer_msg = sender != "orchestrator"
+    msg_id = str(d.get("msg_id") or "") or None
+    side = {"from": sender, "from_server": d.get("from_server"), "kind": d.get("kind") or "msg",
+            "ts": d.get("ts") or now(), "msg_id": msg_id}
+
+    res = enqueue(rdir, run_id, body, side=side, clear_human=not peer_msg,
+                  allow_wake=d.get("allow_wake", True) is not False, refuse_stopped=peer_msg,
+                  on_put=lambda: msg_event(rdir, "in", sender, text or body, msg_id=msg_id), msg_id=msg_id)
+    print(json.dumps(res, ensure_ascii=False))
+
+
+def cmd_msg_event(run_id):
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    d = read_stdin_json()
+    if d.get("dir") not in ("in", "out") or not d.get("peer"):
+        die("dir(in|out) 와 peer 가 필요함")
+    ev = msg_event(rdir, d["dir"], str(d["peer"]), d.get("text"), ts=d.get("ts"), msg_id=d.get("msg_id") or None)
+    print(json.dumps({"ok": True, "id": run_id, "dup": ev is None}))
+
+
+def cmd_human(run_id):
+    """status.json 의 needs_human 에 하나 더한다. 끝난(done) 세션이면 waiting 으로 둔다."""
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    d = read_stdin_json()
+    kind = d.get("kind") if d.get("kind") in ("permission", "question", "blocked") else "blocked"
+    text = one_line(d.get("text") or "", 300)
+    if not text:
+        die("text 가 필요함")
+    path = os.path.join(rdir, "status.json")
+    with Lock(rdir, STATUS_LOCK):
+        cur = read_json(path, {}) or {}
+        nh = cur.setdefault("needs_human", [])
+        if not any(isinstance(h, dict) and h.get("text") == text for h in nh):
+            nh.append({"ts": now(), "kind": kind, "text": text})
+        if cur.get("state") == "done":
+            cur["state"] = "waiting"
+            cur["current"] = one_line("사람 확인 대기: " + text, 80)
+        cur["updated_at"] = now()
+        write_json(path, cur)
+    append_event(rdir, "note", "사람 확인 필요: " + text)
+    print(json.dumps({"ok": True, "id": run_id, "state": cur.get("state")}, ensure_ascii=False))
+
+
+def cmd_ack(run_id):
+    """needs_human 을 손으로 비운다. 표준 입력 JSON {"all": bool}. all 이 아니면 권한 거부(permission)만.
+
+    status.json 에서 빼고 열쇠를 human_acked 에 남기므로, 도는 실행기가 메모리의 값으로 다시 써도
+    되살아나지 않는다(merge_human). 끝나서 사람 확인 대기(waiting)였고 남은 것이 없으면 실행기가 끝날 때의
+    규칙대로 done(보고서 있고 검증 실패 아님) 또는 failed 로 둔다."""
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    d = read_stdin_json()
+    take_all = bool(d.get("all"))
+    path = os.path.join(rdir, "status.json")
+    with Lock(rdir, STATUS_LOCK):
+        cur = read_json(path, {}) or {}
+        gone = ack_items(cur, lambda h: take_all or h.get("kind") == "permission")
+        left = cur.get("needs_human") or []
+        if gone and cur.get("state") == "waiting" and not left:
+            present = result_present(rdir)
+            if not present:
+                cur["state"], cur["current"] = "failed", "결과 보고서(result.md)가 없음"
+            elif (cur.get("verify") or {}).get("state") == "fail":
+                cur["state"], cur["current"] = "failed", "검증 실패"
+            else:
+                cur["state"], cur["current"] = "done", "완료(사람 확인을 손으로 비움)"
+            cur["result_present"] = present
+        if gone:
+            cur["updated_at"] = now()
+            write_json(path, cur)
+    for h in gone:
+        append_event(rdir, "note", "orch ack 로 사람 확인에서 뺌: [%s] %s" % (h.get("kind"), h.get("text") or ""))
+    print(json.dumps({"ok": True, "id": run_id, "cleared": len(gone), "left": len(left),
+                      "state": cur.get("state")}, ensure_ascii=False))
+
+
+OUTBOX_RE = re.compile(r"^\d{3,}\.json$")
+
+
+def cmd_outbox_ack(run_id, name):
+    rdir = run_dir(run_id)
+    if not OUTBOX_RE.match(name or ""):
+        die("잘못된 outbox 파일 이름: %r" % name)
+    path = os.path.join(rdir, "outbox", name)
+    msg = read_json(path)
+    if msg is None:
+        die("없는 outbox 파일: %s" % name, code=2)
+    msg["relay"] = read_stdin_json()
+    write_json(path, msg)
+    print(json.dumps({"ok": True, "id": run_id, "file": name}))
+
+
+def outbox_pending(rdir):
+    """중계가 아직 가져가지 않은 outbox 메시지 [(파일 이름, 내용)]."""
+    out = []
+    ob = os.path.join(rdir, "outbox")
+    try:
+        names = sorted(n for n in os.listdir(ob) if OUTBOX_RE.match(n))
+    except OSError:
+        return out
+    for n in names:
+        m = read_json(os.path.join(ob, n))
+        if isinstance(m, dict) and "relay" not in m:
+            out.append((n, m))
+    return out
+
+
+def proc_table():
+    """pid -> (ppid, sid)"""
+    tab = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % name) as f:
+                rest = f.read().rsplit(")", 1)[1].split()
+            tab[int(name)] = (int(rest[1]), int(rest[3]))
+        except (OSError, IndexError, ValueError):
+            pass
+    return tab
+
+
+def family(root_pids):
+    """root 들과 그 자손, 그리고 root 와 같은 세션의 프로세스 전부."""
+    tab = proc_table()
+    roots = {int(p) for p in root_pids if p}
+    found = set(p for p in roots if p in tab)
+    sids = set(roots)
+    changed = True
+    while changed:
+        changed = False
+        for pid, (ppid, sid) in tab.items():
+            if pid in found:
+                continue
+            if ppid in found or sid in sids:
+                found.add(pid)
+                changed = True
+    found.discard(os.getpid())
+    return found
+
+
+def kill_all(pids, grace=3.0):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for p in list(pids):
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        deadline = time.time() + grace
+        while time.time() < deadline:
+            pids = {p for p in pids if _exists(p)}
+            if not pids:
+                return
+            time.sleep(0.1)
+
+
+def _exists(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def cmd_stop(run_id):
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    open(os.path.join(rdir, "stop_requested"), "w").close()
+    st = read_json(os.path.join(rdir, "status.json"), {}) or {}
+    priv = read_json(os.path.join(rdir, "runner.json"), {}) or {}
+    roots = [p for p in (st.get("pid"), priv.get("claude_pid")) if p and is_ours(p, run_id)]
+    sup = st.get("pid") if st.get("pid") in roots else None
+    cpid = priv.get("claude_pid") if priv.get("claude_pid") in roots else None
+    # claude 쪽 묶음을 먼저 끝내면 실행기가 stopped 를 적는다
+    if cpid:
+        kill_all(family([cpid]))
+    deadline = time.time() + 5
+    while sup and pid_alive(sup) and time.time() < deadline:
+        time.sleep(0.1)
+    left = family(roots)
+    if left:
+        kill_all(left)
+    with Lock(rdir):
+        st = read_json(os.path.join(rdir, "status.json"), {}) or {}
+        if st.get("state") != "stopped":
+            prev = st.get("state")
+            if prev in LIVE_STATES or prev is None:
+                update_status(rdir, state="stopped", ended_at=now(), current="멈춤",
+                              result_present=result_present(rdir))
+                append_event(rdir, "note", "orch stop 으로 멈춤")
+    st = read_json(os.path.join(rdir, "status.json"), {}) or {}
+    print(json.dumps({"ok": True, "id": run_id, "state": st.get("state")}))
+
+
+def cmd_status(run_id):
+    rdir = run_dir(run_id)
+    st = load_status(rdir) if os.path.isdir(rdir) else None
+    if st is None:
+        die("없는 세션: %s" % run_id, code=2)
+    print(json.dumps(st, ensure_ascii=False))
+
+
+def cmd_rm(run_id):
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    st = load_status(rdir) or {}
+    if st.get("state") in LIVE_STATES and pid_alive(st.get("pid")):
+        die("실행 중이라 지우지 않음: %s" % run_id, code=5)
+    shutil.rmtree(rdir)
+    print(json.dumps({"ok": True, "id": run_id}))
+
+
+def cmd_pack(run_id):
+    rdir = run_dir(run_id)
+    if not os.path.isdir(rdir):
+        die("없는 세션: %s" % run_id, code=2)
+    load_status(rdir)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name in sorted(os.listdir(rdir)):
+            if name in ("raw.jsonl", ".lock", STATUS_LOCK) or name.endswith(".partial"):
+                continue
+            tf.add(os.path.join(rdir, name), arcname=name)
+    sys.stdout.buffer.write(buf.getvalue())
+
+
+PATH_RE = re.compile(r"(?:(?<=\s)|(?<=`)|(?<=\()|^)((?:~?/|\./)?[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)*\.[A-Za-z0-9]{1,8}|(?:~?/)?[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+/?)", re.M)
+
+
+def cmd_diff(run_id):
+    """검토 세션에 줄 바뀐 내용."""
+    rdir = run_dir(run_id)
+    meta = read_json(os.path.join(rdir, "meta.json"), {}) or {}
+    cwd = os.path.expanduser(meta.get("cwd") or "~")
+    out = {"cwd": cwd, "kind": "none", "text": "", "files": []}
+    limit = 120000
+    git_ok = os.path.isdir(cwd) and subprocess.run(
+        ["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).returncode == 0
+    if git_ok:
+        has_head = subprocess.run(["git", "-C", cwd, "rev-parse", "--verify", "HEAD"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        diff = subprocess.run(["git", "-C", cwd, "diff"] + (["HEAD"] if has_head else []),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
+        status = subprocess.run(["git", "-C", cwd, "status", "--porcelain"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
+        untracked = [l[3:] for l in status.splitlines() if l.startswith("??")]
+        parts = ["$ git status --porcelain", status.rstrip(), "", "$ git diff" + (" HEAD" if has_head else ""), diff]
+        for u in untracked:
+            p = os.path.join(cwd, u)
+            if os.path.isfile(p) and os.path.getsize(p) < 50000:
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        parts += ["", "=== 새 파일: %s ===" % u, f.read()]
+                except (OSError, UnicodeDecodeError):
+                    parts += ["", "=== 새 파일: %s (읽지 못함) ===" % u]
+            else:
+                parts += ["", "=== 새 파일: %s (크거나 폴더라 내용 생략) ===" % u]
+        out["kind"] = "git"
+        out["text"] = "\n".join(parts)
+    else:
+        files = []
+        try:
+            with open(os.path.join(rdir, "result.md"), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        for m in PATH_RE.finditer(text):
+            cand = m.group(1).rstrip("/.")
+            p = os.path.expanduser(cand) if cand.startswith(("~", "/")) else os.path.join(cwd, cand)
+            if os.path.exists(p) and p not in [f["path"] for f in files]:
+                st = os.stat(p)
+                files.append({"path": p, "size": st.st_size,
+                              "mtime": datetime.datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")})
+        out["kind"] = "files"
+        out["files"] = files
+        out["text"] = "\n".join("%s  (%d 바이트, 고친 시각 %s)" % (f["path"], f["size"], f["mtime"]) for f in files) \
+            or "(결과 보고서에서 실제로 있는 파일 경로를 찾지 못함)"
+    if len(out["text"]) > limit:
+        out["text"] = out["text"][:limit] + "\n... (%d 자에서 자름)" % limit
+    print(json.dumps(out, ensure_ascii=False))
+
+
+# ---------------------------------------------------------------- 단계 추정
+
+# 작업 세션이 거치는 단계. 검토와 수용은 세션 밖의 사실이라 웹 수집기가 정한다(CONTRACT 5절).
+WORK_STAGES = ("조사", "구현", "테스트", "검증", "검토", "수용")
+REVIEW_STAGES = ("조사", "확인", "판정")
+AGY_EDIT_TOOLS = ("edit_file", "write_file", "write_to_file", "replace_file_content",
+                  "multi_replace_file_content", "sed_file", "notebook_edit")
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit") + AGY_EDIT_TOOLS
+SHELL_TOOLS = ("Bash", "run_command")
+TEST_RE = re.compile(
+    r"(pytest|unittest|\bnpm (run )?test|\b(yarn|pnpm|go|cargo|dotnet|mix) test|\bmake (test|check)\b"
+    r"|\b(jest|vitest|tox|nox|ctest|bats)\b|verify\.sh|\btest_\w*\.py\b|\w_test\.py\b)")
+
+
+EDIT_CMD_RE = re.compile(
+    r"(\bsed\s+-i|\btee\s|\bcat\s*>|>\s*['\"]?[\w./~-]+\.(py|js|ts|tsx|jsx|sh|json|md|css|html|ya?ml|toml|txt|cfg|ini|sql|go|rs|c|h|cpp)\b"
+    r"|\.write\(|write_text\(|\bpatch\s+-p|\bgit\s+apply\b)")
+
+
+def is_edit_command(cmd, run_dir_path=None):
+    """셸로 파일을 고치는 명령인지. 실행 폴더(보고서) 쓰기는 빼고, 빈약하게라도 맞으면 참."""
+    cmd = cmd or ""
+    if "ORCH_RUN_DIR" in cmd or (run_dir_path and run_dir_path in cmd):
+        return False
+    return bool(EDIT_CMD_RE.search(cmd))
+
+
+def is_test_command(cmd):
+    return bool(TEST_RE.search(cmd or ""))
+
+
+def next_stage(kind, stage, ev, run_dir_path=None):
+    """단계 하나를 다음 사건으로 옮긴다. 돌려주는 값은 (새 단계, 돌려보냄이면 True).
+
+    ev 는 ("tool", 도구 이름, 입력 dict), ("stop",)(Stop 훅 시작), ("bounce",)(Stop 훅이 돌려보냄),
+    ("send",)(이어진 지시) 가운데 하나. 틀릴 수 있다는 것을 감안해 규칙은 단순하게 둔다.
+      작업 세션: 처음은 조사. 파일 고치기(Edit, Write, 셸로 파일에 쓰기)면 구현. 테스트로 보이는 Bash 면 테스트
+                 (쓰기와 테스트가 한 명령에 같이 있으면 테스트). Stop 훅이 돌면 검증.
+                 훅이 돌려보내면 구현. 실행 폴더(result.md 등) 안의 파일 쓰기는 단계를 바꾸지 않는다.
+      검토 세션: 처음은 조사. 테스트로 보이는 Bash 면 확인. 실행 폴더에 보고서를 쓰거나 Stop 훅이 돌면 판정.
+                 훅이 돌려보내면 확인.
+    """
+    review = kind == "review"
+    stage = stage or "조사"
+    what = ev[0]
+    if what == "send":
+        return "조사", False
+    if what == "stop":
+        return ("판정" if review else "검증"), False
+    if what == "bounce":
+        return ("확인" if review else "구현"), True
+    if what != "tool":
+        return stage, False
+    name, inp = ev[1] or "", ev[2] if len(ev) > 2 and isinstance(ev[2], dict) else {}
+    if name in EDIT_TOOLS:
+        path = (inp.get("file_path") or inp.get("notebook_path") or inp.get("path")
+                or inp.get("Path") or inp.get("TargetFile") or inp.get("AbsolutePath") or "")
+        in_run = bool(run_dir_path and path and os.path.abspath(os.path.expanduser(path)).startswith(
+            os.path.abspath(run_dir_path) + os.sep))
+        if review:
+            return ("판정" if in_run else stage), False
+        return (stage if in_run else "구현"), False
+    cmd = inp.get("command") or inp.get("CommandLine") or ""
+    if name in SHELL_TOOLS and is_test_command(cmd):
+        if review:
+            return ("확인" if stage == "조사" else stage), False
+        return "테스트", False
+    if name in SHELL_TOOLS and not review and is_edit_command(cmd, run_dir_path):
+        return "구현", False
+    return stage, False
+
+
+def stage_from_events(kind, events, run_dir_path=None):
+    """events.jsonl 로 단계를 다시 추정한다(stage 를 적지 않던 예전 실행기의 세션용).
+
+    events.jsonl 에는 Stop 훅 시작이 남지 않으므로 검증은 돌려보냄 기록이 있을 때만 거친다.
+    돌려주는 값은 (단계, 단계 시작 시각, 돌려보냄 수)."""
+    stage, since, bounces = "조사", None, 0
+    for e in events:
+        if not isinstance(e, dict):
+            continue
+        k = e.get("kind")
+        if k == "start" and since is None:
+            since = e.get("ts")
+        if k == "tool":
+            summ = e.get("summary") or ""
+            name = summ.split(":", 1)[0].strip()
+            try:
+                inp = json.loads(e.get("detail") or "{}")
+            except ValueError:
+                inp = {}
+            if not isinstance(inp, dict):
+                inp = {}
+            if name in SHELL_TOOLS and not (inp.get("command") or inp.get("CommandLine")):
+                inp["command"] = summ.split(":", 1)[-1]
+            ev = ("tool", name, inp)
+        elif k == "hook" and "Stop" in (e.get("summary") or ""):
+            ev = ("bounce",)
+        elif k == "send":
+            ev = ("send",)
+        else:
+            continue
+        new, bounced = next_stage(kind, stage, ev, run_dir_path)
+        if bounced:
+            bounces += 1
+        if new != stage:
+            stage, since = new, e.get("ts")
+    return stage, since, bounces
+
+
+# ---------------------------------------------------------------- 실행기 본체
+
+TOOL_KEYS = ("command", "CommandLine", "file_path", "Path", "TargetFile", "AbsolutePath",
+             "notebook_path", "path", "pattern", "Pattern", "Query", "SearchDirectory",
+             "DirectoryPath", "url", "Url", "query", "description", "toolSummary",
+             "Role", "Prompt", "prompt", "skill")
+
+
+def tool_summary(name, inp):
+    inp = inp or {}
+    if name == "update_steps" and isinstance(inp.get("steps"), list):
+        for s in inp["steps"]:
+            if isinstance(s, dict) and s.get("status") == "in_progress" and s.get("title"):
+                return "update_steps: %s" % one_line(s["title"], 180)
+    for k in TOOL_KEYS:
+        if inp.get(k):
+            return "%s: %s" % (name, one_line(inp[k], 180))
+    return name
+
+
+def first_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    return str(content or "")
+
+
+class Supervisor:
+    def __init__(self, run_id, resume):
+        self.run_id = run_id
+        self.rdir = run_dir(run_id)
+        self.meta = read_json(os.path.join(self.rdir, "meta.json"), {}) or {}
+        self.agent = self.meta.get("agent") or "claude"
+        priv = read_json(os.path.join(self.rdir, "runner.json"), {}) or {}
+        self.conversation_id = priv.get("conversation_id") or None
+        self.agy_totals = priv.get("agy_totals") if isinstance(priv.get("agy_totals"), dict) else {}
+        self.resume = resume
+        self.denied_ids = set()
+        self.tool_names = {}
+        self._agy_text_buf = {}
+        self._agy_tools_seen = set()
+        self._agy_emitted_text = False
+        self.last_write = 0.0
+        self.turns_base = 0
+        self.cost = 0.0
+        self.saw_result = False
+        self.result_error = None
+        self.result_at = None      # 마지막 result 줄을 받은 때(time.time)
+        self.last_line_at = None   # 마지막으로 출력 한 줄을 받은 때
+        self.reaped = False        # result 뒤에 끝나지 않아 실행기가 끝냈는지
+        self.bg_tasks = {}         # 열린 백그라운드 작업 {task_id: 설명} (stream-json 의 task 사건으로 따라감)
+        self.wake_at = None        # ScheduleWakeup 으로 예약된 깨우기 시각(time.time)
+        self.crons = 0             # CronCreate 로 걸고 아직 지우지 않은 예약 작업 수
+        self.idle_since = None     # 기다릴 까닭(백그라운드, 예약, 자식)이 마지막으로 없어진 때
+        self.wait_note = None      # 마지막으로 적은 "대기" 문구(바뀔 때만 적는다)
+        self._put_lock = threading.RLock()  # 감시 스레드와 본 스레드가 status 를 같이 쓰므로
+        self._runner_lock = threading.RLock()  # runner.json 도 주입 스레드와 같이 쓴다
+        self._stdin = None         # 턴 도중 전달용으로 열어 둔 claude 표준 입력. None 이면 닫힘
+        self._stdin_lock = threading.RLock()
+        self.injected = []         # 이번 claude 프로세스에 표준 입력으로 넣은 inbox [{name, text, echoed, results}]
+        self.results_seen = 0      # 이번 claude 프로세스에서 받은 result 줄 수
+        self.status = new_status(run_id, agent=self.agent)
+
+    # 단계 ------------------------------------------------------------
+    def step(self, ev):
+        kind = self.meta.get("kind") or "work"
+        cur = self.status.get("stage") or "조사"
+        new, bounced = next_stage(kind, cur, ev, self.rdir)
+        fields = {}
+        if bounced:
+            fields["bounces"] = int(self.status.get("bounces") or 0) + 1
+        if new != cur or not self.status.get("stage"):
+            fields.update(stage=new, stage_since=now())
+            if new != cur:
+                append_event(self.rdir, "note", "단계: %s" % new)
+        if fields:
+            self.put(force=True, **fields)
+
+    # 상태 쓰기 ---------------------------------------------------------
+    def put(self, force=False, **fields):
+        # 감시 스레드도 부른다. write_json 의 임시 파일 이름이 pid 로 정해져 스레드끼리 겹치므로 잠근다.
+        with self._put_lock:
+            self._put(force, fields)
+
+    def _put(self, force, fields):
+        self.status.update(fields)
+        t = time.time()
+        if force or t - self.last_write > 0.5:
+            self.last_write = t
+            with Lock(self.rdir, STATUS_LOCK):
+                disk = read_json(os.path.join(self.rdir, "status.json"), {}) or {}
+                if "verify" in disk:
+                    self.status["verify"] = disk["verify"]
+                # needs_human 을 직접 준 때(비울 때)는 디스크 항목을 덧붙이지 않는다. 비운 목록은 늘 합친다.
+                merge_human(self.status, disk, add_disk_items="needs_human" not in fields)
+                self.status["updated_at"] = now()
+                write_json(os.path.join(self.rdir, "status.json"), self.status)
+
+    def event(self, kind, summary, detail=None, current=None, force=False, extra=None):
+        append_event(self.rdir, kind, summary, detail, extra=extra)
+        f = {"last_activity_at": now()}
+        if current:
+            f["current"] = one_line(current, 80)
+        self.put(force=force, **f)
+
+    def human(self, kind, text, key=None):
+        if key is not None:
+            if key in self.denied_ids:
+                return
+            self.denied_ids.add(key)
+        self.status.setdefault("needs_human", []).append(
+            {"ts": now(), "kind": kind, "text": one_line(text, 300)})
+        self.put(force=True)
+
+    def _update_runner_json(self, updates):
+        with self._runner_lock:
+            priv_p = os.path.join(self.rdir, "runner.json")
+            priv = read_json(priv_p, {}) or {}
+            priv.update(updates)
+            write_json(priv_p, priv, mode=0o600)
+
+    def save_conversation_id(self, cid):
+        cid = str(cid or "").strip()
+        if not cid or cid == self.conversation_id:
+            return
+        self.conversation_id = cid
+        self._update_runner_json({"conversation_id": cid})
+
+    # stream-json 한 줄 처리 ---------------------------------------------
+    def handle(self, d):
+        if getattr(self, "agent", "claude") == "agy" or ("event" in d and "type" not in d):
+            return self.handle_agy(d)
+        t = d.get("type")
+        st = d.get("subtype")
+        if t == "system":
+            if st in ("background_tasks_changed", "task_started", "task_updated", "task_notification"):
+                self.track_background(st, d)
+                return
+            if st == "init":
+                self.result_at = None  # 새 턴(백그라운드 작업이나 예약 깨우기 뒤 포함)이 시작됨
+                self.wait_note = None
+                self.put(force=True, state="running", current="세션 시작됨")
+                self.event("note", "claude 시작: 모델 %s, 권한 %s" % (d.get("model"), d.get("permissionMode")),
+                           force=True)
+            elif st == "permission_denied":
+                self.denied(d.get("tool_use_id"), d.get("tool_name") or "도구", d.get("message") or "")
+            elif st == "hook_started":
+                if d.get("hook_event") == "Stop":
+                    self.step(("stop",))
+            elif st == "hook_response":
+                code = d.get("exit_code")
+                try:
+                    code = int(code) if code is not None else None
+                except (TypeError, ValueError):
+                    pass
+                if code not in (0, None) or d.get("outcome") in ("blocked", "blocking", "error"):
+                    if d.get("hook_event") == "Stop":
+                        self.step(("bounce",))
+                    msg = (d.get("stderr") or d.get("output") or d.get("stdout") or "").strip()
+                    self.event("hook", "%s 훅이 돌려보냄(종료 코드 %s): %s" % (d.get("hook_name") or d.get("hook_event"), code, one_line(msg, 120)),
+                               detail=msg, current="훅이 돌려보냄: %s" % (d.get("hook_event") or ""))
+            elif st in ("api_error", "error"):
+                self.event("error", "시스템 오류: %s" % one_line(d.get("message") or d.get("error") or st), detail=json.dumps(d, ensure_ascii=False))
+            return
+        if t == "assistant":
+            msg = d.get("message") or {}
+            for c in msg.get("content") or []:
+                ct = c.get("type")
+                if ct == "text" and c.get("text", "").strip():
+                    txt = c["text"].strip()
+                    self.event("text", txt.splitlines()[0], detail=txt if len(txt) > 200 else None,
+                               current=txt.splitlines()[0])
+                elif ct == "tool_use":
+                    name = c.get("name") or "도구"
+                    self.tool_names[c.get("id")] = name
+                    if c.get("id") not in self.denied_ids:
+                        self.clear_permissions("거부 뒤 다음 도구 호출(%s)로 이어 감" % name)
+                    summ = tool_summary(name, c.get("input"))
+                    self.event("tool", summ, detail=json.dumps(c.get("input"), ensure_ascii=False), current=summ)
+                    self.step(("tool", name, c.get("input") or {}))
+                    if name == "ScheduleWakeup":
+                        self.note_wakeup(c.get("input") or {})
+                    if name == "AskUserQuestion":
+                        q = c.get("input") or {}
+                        qs = q.get("questions") or []
+                        text = "; ".join(x.get("question", "") for x in qs if isinstance(x, dict)) or json.dumps(q, ensure_ascii=False)
+                        self.human("question", text)
+            return
+        if t == "user":
+            msg = d.get("message") or {}
+            if isinstance(msg.get("content"), str):  # --replay-user-messages 가 돌려준 우리 메시지
+                if self.injected:
+                    self.note_echo(msg["content"])
+                return
+            metas = {m.get("id"): m for m in (d.get("tool_result_meta") or []) if isinstance(m, dict)}
+            for c in msg.get("content") or []:
+                if not isinstance(c, dict) or c.get("type") != "tool_result":
+                    continue
+                tid = c.get("tool_use_id")
+                text = first_text(c.get("content")).strip()
+                m = metas.get(tid) or {}
+                pd = m.get("permission_decision") or {}
+                if m.get("refused_by") or pd.get("decision") in ("reject", "deny"):
+                    self.denied(tid, self.tool_names.get(tid, "도구"), text)
+                    continue
+                name = self.tool_names.get(tid, "도구")
+                head = text.splitlines()[0] if text else "(출력 없음)"
+                kind = "오류" if c.get("is_error") else "결과"
+                self.event("tool_result", "%s %s: %s" % (name, kind, head), detail=text or None)
+                if not c.get("is_error"):
+                    self.note_schedule_result(name, text)
+            return
+        if t == "result":
+            self.saw_result = True
+            self.result_at = time.time()
+            n = d.get("num_turns") or 0
+            cost = d.get("total_cost_usd")
+            fields = {"turns": self.turns_base + int(n)}
+            if isinstance(cost, (int, float)):
+                fields["cost_usd"] = round(float(cost), 4)
+            self.put(force=True, **fields)
+            for pdn in d.get("permission_denials") or []:
+                self.denied(pdn.get("tool_use_id"), pdn.get("tool_name") or "도구",
+                            tool_summary(pdn.get("tool_name") or "도구", pdn.get("tool_input")))
+            if d.get("is_error") or (st and st != "success"):
+                self.result_error = st or "error"
+                self.event("error", "턴이 오류로 끝남: %s %s" % (st, one_line(d.get("result") or "", 120)),
+                           detail=d.get("result"), force=True)
+            else:
+                self.clear_permissions("거부 뒤 턴이 성공으로 끝남")
+            waiting = self.wait_reason(children=False)
+            self.event("result", "턴 끝: %s, %s턴, %s 달러" % (st, n, fields.get("cost_usd", "?")),
+                       detail=d.get("result"), current=("턴 끝, " + waiting) if waiting else "턴 끝", force=True)
+            self.wait_note = waiting
+            self.results_seen += 1
+            self.after_result_stdin()
+            return
+
+    def handle_agy(self, d):
+        """agy --output-format stream-json 한 줄 처리(init, step_update, result)."""
+        ev = d.get("event")
+        if ev == "init":
+            self.save_conversation_id(d.get("conversation_id"))
+            self.result_at = None
+            self.wait_note = None
+            self._agy_text_buf = {}
+            self._agy_tools_seen = set()
+            self._agy_emitted_text = False
+            init = d.get("init") or {}
+            self.put(force=True, state="running", current="세션 시작됨")
+            self.event("note", "agy 시작: 모델 %s, 권한 %s" % (
+                init.get("model") or self.meta.get("model"), init.get("permission_mode") or "-"), force=True)
+            return
+        if ev == "step_update":
+            su = d.get("step_update") or {}
+            self.save_conversation_id(su.get("conversation_id") or d.get("conversation_id"))
+            idx = su.get("step_index")
+            state = su.get("state")
+            stype = su.get("step_type")
+            if stype == "agent_response":
+                if su.get("text_delta"):
+                    self._agy_text_buf.setdefault(idx, []).append(str(su["text_delta"]))
+                elif su.get("text") and idx not in self._agy_text_buf:
+                    self._agy_text_buf.setdefault(idx, []).append(str(su["text"]))
+                if state in ("DONE", "ERROR"):
+                    txt = "".join(self._agy_text_buf.pop(idx, [])).strip()
+                    if txt:
+                        self._agy_emitted_text = True
+                        first = txt.splitlines()[0]
+                        self.event("text", first, detail=txt if len(txt) > 200 else None, current=first)
+                return
+            if stype == "tool":
+                ti = su.get("tool_info") or {}
+                tname = su.get("tool_name") or ti.get("name") or "도구"
+                params = ti.get("parameters") if isinstance(ti.get("parameters"), dict) else {}
+                if state == "ACTIVE" or (state in ("DONE", "ERROR") and idx not in self._agy_tools_seen):
+                    self._agy_tools_seen.add(idx)
+                    self.clear_permissions("거부 뒤 다음 도구 호출(%s)로 이어 감" % tname)
+                    summ = tool_summary(tname, params)
+                    self.event("tool", summ, detail=json.dumps(params, ensure_ascii=False), current=summ)
+                    self.step(("tool", tname, params))
+                    if tname == "schedule":
+                        if params.get("CronExpression"):
+                            self.crons += 1
+                        elif params.get("DurationSeconds") is not None:
+                            try:
+                                self.wake_at = time.time() + max(0.0, float(params["DurationSeconds"]))
+                            except (TypeError, ValueError):
+                                pass
+                    elif tname == "manage_task":
+                        act = str(params.get("Action") or params.get("action") or "").strip().lower()
+                        if act in ("kill", "cancel", "delete", "stop"):
+                            if self.crons > 0:
+                                self.crons = max(0, self.crons - 1)
+                            if self.crons == 0:
+                                self.wake_at = None
+                    if tname in ("ask_question", "AskUserQuestion"):
+                        qs = params.get("questions") or []
+                        text = "; ".join(x.get("question", "") for x in qs if isinstance(x, dict)) \
+                            or str(params.get("question") or json.dumps(params, ensure_ascii=False))
+                        self.human("question", text, key="agy_q:%s" % idx)
+                if state in ("DONE", "ERROR"):
+                    err_obj = ti.get("error")
+                    if isinstance(err_obj, dict):
+                        err_text = str(err_obj.get("message") or err_obj.get("error")
+                                       or json.dumps(err_obj, ensure_ascii=False)).strip()
+                    elif err_obj:
+                        err_text = str(err_obj).strip()
+                    else:
+                        err_text = ""
+                    out_text = str(ti.get("output") or "").strip()
+                    is_err = (state == "ERROR") or bool(err_obj)
+                    text = err_text or out_text
+                    head = text.splitlines()[0] if text else "(출력 없음)"
+                    self.event("tool_result", "%s %s: %s" % (tname, "오류" if is_err else "결과", head),
+                               detail=text or None)
+                return
+            return
+        if ev == "result":
+            res = d.get("result") or {}
+            self.save_conversation_id(res.get("conversation_id") or d.get("conversation_id"))
+            self.saw_result = True
+            self.result_at = time.time()
+            # agy 는 예약·백그라운드 작업이 모두 끝난 뒤 맨 마지막에 result 를 한 번 내므로 이전 예약 대기를 정리한다.
+            self.crons = 0
+            self.wake_at = None
+
+            raw_status = str(res.get("status") or "").strip()
+            err_val = res.get("error")
+            err_str = (json.dumps(err_val, ensure_ascii=False) if isinstance(err_val, (dict, list))
+                       else str(err_val or "")).strip()
+            fin_reason = str(res.get("finished_reason") or "").strip()
+            has_err = bool(err_str)
+            bad_fin = fin_reason.lower() not in ("", "stop", "end_turn", "complete", "completed", "success")
+            denied_list = res.get("denied_actions") or []
+            status_up = raw_status.upper()
+            is_denied_only = (bool(denied_list) and status_up in ("SUCCESS", "DENIED", "PERMISSION_DENIED")
+                              and not has_err and not bad_fin)
+            is_ok = (status_up == "SUCCESS") and not has_err and not bad_fin
+            rstatus = raw_status or ("SUCCESS" if is_ok else "ERROR")
+
+            # 실제 agy 는 --conversation 이어 하기 시 num_turns, duration_seconds, usage 를 대화 전체 누적값으로 준다.
+            prev_tot_info = getattr(self, "agy_totals", None) or {}
+            cid = self.conversation_id
+            same_conv = bool(cid and prev_tot_info.get("conversation_id") == cid)
+            if same_conv:
+                offset = int(prev_tot_info.get("turns_offset") or 0)
+                prev_conv_turns = int(prev_tot_info.get("num_turns") or 0)
+            else:
+                offset = self.turns_base
+                prev_conv_turns = 0
+            n = res.get("num_turns")
+            if isinstance(n, (int, float)):
+                conv_turns = max(0, int(n))
+            else:
+                conv_turns = prev_conv_turns + (1 if is_ok else 0)
+            turn_delta = max(0, conv_turns - prev_conv_turns)
+            total_turns = max(self.turns_base, offset + conv_turns)
+            self.put(force=True, turns=total_turns, cost_usd=None)
+
+            resp = str(res.get("response") or "").strip()
+            if resp and not self._agy_emitted_text:
+                first = resp.splitlines()[0]
+                self.event("text", first, detail=resp if len(resp) > 200 else None, current=first)
+                self._agy_emitted_text = True
+            for da in denied_list:
+                desc = self._format_agy_denied(da)
+                detail = da if isinstance(da, str) else json.dumps(da, ensure_ascii=False)
+                self.event("denied", "거부된 동작: %s" % one_line(desc, 160),
+                           detail=detail, current="거부된 동작: %s" % one_line(desc, 60))
+                self.human("permission", "거부된 동작: %s" % one_line(desc, 200))
+            if not is_ok and not is_denied_only:
+                err_msg = err_str or fin_reason or resp or rstatus
+                if err_msg and err_msg != rstatus:
+                    self.result_error = "%s: %s" % (rstatus, one_line(err_msg, 120))
+                else:
+                    self.result_error = rstatus
+                self.event("error", "턴이 오류로 끝남: %s %s" % (rstatus, one_line(err_msg, 120)),
+                           detail=str(err_msg), force=True)
+            elif not denied_list:
+                self.clear_permissions("거부 뒤 턴이 성공으로 끝남")
+
+            if same_conv and prev_conv_turns > 0:
+                parts = [rstatus, "%d턴(누적 %d턴)" % (turn_delta, conv_turns)]
+            else:
+                parts = [rstatus, "%d턴" % conv_turns]
+            dur = res.get("duration_seconds")
+            prev_dur = prev_tot_info.get("duration_seconds") if same_conv else None
+            if isinstance(dur, (int, float)):
+                fdur = float(dur)
+                if same_conv and prev_conv_turns > 0 and isinstance(prev_dur, (int, float)) and fdur >= float(prev_dur):
+                    parts.append("%.1f초(누적 %.1f초)" % (fdur - float(prev_dur), fdur))
+                else:
+                    parts.append("%.1f초" % fdur)
+            usage = res.get("usage")
+            inp_t = out_t = tot_t = None
+            if isinstance(usage, dict) and usage:
+                inp_t, out_t = usage.get("input_tokens"), usage.get("output_tokens")
+                tot_t = usage.get("total_tokens")
+                if tot_t is None and (inp_t is not None or out_t is not None):
+                    tot_t = int(inp_t or 0) + int(out_t or 0)
+                if tot_t is not None:
+                    prev_tot = prev_tot_info.get("total_tokens") if same_conv else None
+                    prev_inp = prev_tot_info.get("input_tokens") if same_conv else None
+                    prev_out = prev_tot_info.get("output_tokens") if same_conv else None
+                    if (same_conv and prev_conv_turns > 0 and isinstance(prev_tot, int)
+                            and int(tot_t) >= prev_tot):
+                        d_tot = int(tot_t) - prev_tot
+                        if (inp_t is not None and out_t is not None
+                                and isinstance(prev_inp, int) and isinstance(prev_out, int)
+                                and int(inp_t) >= prev_inp and int(out_t) >= prev_out):
+                            parts.append("토큰 %s(입력 %s/출력 %s, 누적 %s)" % (
+                                d_tot, int(inp_t) - prev_inp, int(out_t) - prev_out, tot_t))
+                        else:
+                            parts.append("토큰 %s(누적 %s)" % (d_tot, tot_t))
+                    elif inp_t is not None and out_t is not None:
+                        parts.append("토큰 %s(입력 %s/출력 %s)" % (tot_t, inp_t, out_t))
+                    else:
+                        parts.append("토큰 %s" % tot_t)
+
+            new_totals = {
+                "conversation_id": cid,
+                "turns_offset": offset,
+                "num_turns": max(prev_conv_turns, conv_turns),
+                "duration_seconds": float(dur) if isinstance(dur, (int, float)) else prev_dur,
+                "input_tokens": int(inp_t) if isinstance(inp_t, (int, float)) else (prev_tot_info.get("input_tokens") if same_conv else None),
+                "output_tokens": int(out_t) if isinstance(out_t, (int, float)) else (prev_tot_info.get("output_tokens") if same_conv else None),
+                "total_tokens": int(tot_t) if isinstance(tot_t, (int, float)) else (prev_tot_info.get("total_tokens") if same_conv else None),
+            }
+            self.agy_totals = new_totals
+            if hasattr(self, "rdir") and os.path.isdir(self.rdir):
+                self._update_runner_json({"agy_totals": new_totals})
+
+            waiting = self.wait_reason(children=False)
+            self.event("result", "턴 끝: " + ", ".join(parts),
+                       detail=resp or err_str or None,
+                       current=("턴 끝, " + waiting) if waiting else "턴 끝", force=True)
+            self.wait_note = waiting
+            return
+
+    def _format_agy_denied(self, da):
+        if isinstance(da, dict):
+            tool = da.get("tool_name") or da.get("tool") or da.get("name") or "동작"
+            args = da.get("args") or da.get("parameters") or da.get("input") or da.get("tool_input")
+            reason = da.get("reason") or da.get("message") or da.get("description") or ""
+            if isinstance(args, dict) and args:
+                summ = tool_summary(str(tool), args)
+            elif args:
+                summ = "%s: %s" % (tool, one_line(args, 150))
+            else:
+                summ = str(tool)
+            return ("%s (%s)" % (summ, reason)) if reason else summ
+        return str(da)
+
+    # 백그라운드 작업과 예약 깨우기 -------------------------------------------
+    # 진짜 claude(2.1.341)를 돌려 본 결과: run_in_background 를 걸고 턴을 끝내면 result 를 먼저 내고 아무것도
+    # 찍지 않고 살아 있다가, 작업이 끝나면 task_updated(status completed), task_notification,
+    # background_tasks_changed(tasks 빈 목록), 새 init 을 내고 새 턴을 돌아 result 를 또 낸 뒤 끝난다.
+    # 기다리는 동안 백그라운드 셸은 claude 의 자손 프로세스로 보인다.
+    BG_END = ("completed", "failed", "killed", "stopped", "cancelled", "canceled", "error")
+
+    def track_background(self, st, d):
+        before = len(self.bg_tasks)
+        if st == "background_tasks_changed":
+            tasks = d.get("tasks")
+            if isinstance(tasks, list):  # 지금 열린 작업 전부(가장 믿을 만한 근거)
+                self.bg_tasks = {str(t.get("task_id")): str(t.get("description") or t.get("task_type") or "")
+                                 for t in tasks if isinstance(t, dict)}
+        elif st == "task_started":
+            if d.get("is_backgrounded") is not False and d.get("task_id"):
+                self.bg_tasks[str(d["task_id"])] = str(d.get("description") or d.get("task_type") or "")
+        else:
+            status = (d.get("patch") or {}).get("status") if st == "task_updated" else d.get("status")
+            if status in self.BG_END:
+                self.bg_tasks.pop(str(d.get("task_id")), None)
+        if len(self.bg_tasks) != before:
+            names = ", ".join(v for v in self.bg_tasks.values() if v)[:150]
+            append_event(self.rdir, "note", "백그라운드 작업 %d개%s" % (len(self.bg_tasks), (": " + names) if names else ""))
+
+    def note_wakeup(self, inp):
+        if inp.get("stop"):
+            self.wake_at = None
+            return
+        try:
+            delay = float(inp.get("delaySeconds"))
+        except (TypeError, ValueError):
+            return
+        self.wake_at = time.time() + max(0.0, delay)
+
+    WAKE_IN_RE = re.compile(r"\(in (\d+)s\)")
+
+    def note_schedule_result(self, name, text):
+        """예약 도구의 결과. 진짜 ScheduleWakeup 은 delaySeconds 를 분 경계로 올려 잡고 결과에
+        'Next wakeup scheduled for 08:10:00 (in 94s)' 처럼 실제 남은 초를 준다(60 을 줬는데 94초 뒤 깨어남).
+        CronCreate 는 언제 깨어날지 실행기가 알 수 없으므로 CronDelete 로 지울 때까지 끝내지 않는다."""
+        if name == "ScheduleWakeup":
+            m = self.WAKE_IN_RE.search(text or "")
+            if m:
+                self.wake_at = time.time() + int(m.group(1))
+        elif name == "CronCreate":
+            self.crons += 1
+        elif name == "CronDelete":
+            self.crons = max(0, self.crons - 1)
+
+    WAKE_MARGIN = 300  # 예약 시각이 지나도 이만큼은 깨어나기를 기다린다
+
+    def wait_reason(self, children=True, pid=None):
+        """result 뒤에 claude 가 살아 있어도 되는 까닭(정상 대기) 한 줄. 없으면 None.
+        근거: 열린 백그라운드 작업, 아직 오지 않은 예약 깨우기, 살아 있는 자손 프로세스."""
+        if self.bg_tasks:
+            names = [v for v in self.bg_tasks.values() if v]
+            return "백그라운드 대기(%d개%s)" % (len(self.bg_tasks), ": " + one_line(names[0], 40) if names else "")
+        if self.crons:
+            return "예약 작업(cron) %d개 대기" % self.crons
+        try:
+            margin = float(os.environ.get("ORCH_WAKE_MARGIN") or self.WAKE_MARGIN)
+        except ValueError:
+            margin = self.WAKE_MARGIN
+        if self.wake_at is not None and time.time() < self.wake_at + margin:
+            return "예약 깨우기 대기(%s)" % time.strftime("%H:%M", time.localtime(self.wake_at))
+        if children and pid:
+            kids = [k for k in family([pid]) if k != pid and _exists(k)]
+            if kids:
+                return "자식 프로세스 %d개 대기" % len(kids)
+        return None
+
+    def denied(self, tid, tool, text):
+        if tid and tid in self.denied_ids:
+            return
+        self.event("denied", "%s 거부됨: %s" % (tool, one_line(text, 150)), detail=text, current="%s 거부됨" % tool)
+        self.human("permission", "%s 거부됨: %s" % (tool, one_line(text, 200)), key=tid or object())
+
+    def clear_permissions(self, why):
+        """권한 거부 뒤 세션이 스스로 이어 갔으면(다음 도구 호출, 성공한 턴 끝) 그 permission 항목은 사람이 볼
+        일이 아니다. needs_human 에서 빼고(human_acked 에 남겨 되살아나지 않게) events 에 기록만 남긴다.
+        세션이 멈춰 기다리는 질문(question)과 막힘(blocked)은 건드리지 않는다."""
+        with self._put_lock:
+            gone = ack_items(self.status, lambda h: h.get("kind") == "permission")
+        if not gone:
+            return
+        for h in gone:
+            append_event(self.rdir, "note", "사람 확인에서 뺌(%s): %s" % (why, h.get("text") or ""))
+        self.put(force=True)
+
+    def clear_human_all(self, why):
+        self.put(force=True)  # 훅이나 relay 가 디스크에 더한 것까지 먼저 합친 뒤 비운다
+        with self._put_lock:
+            gone = ack_items(self.status, lambda h: True)
+        if gone:
+            append_event(self.rdir, "note", "사람 확인 %d개를 비움(%s)" % (len(gone), why))
+        return gone
+
+    # 실행 ------------------------------------------------------------
+    def build_agy_initial_prompt(self, brief_text):
+        parts = []
+        rp = os.path.join(self.rdir, "rules.md")
+        if os.path.exists(rp):
+            with open(rp, encoding="utf-8") as f:
+                rules = f.read().strip()
+            if rules:
+                parts.append(rules)
+        parts.append(
+            "하네스 실행 환경:\n"
+            "- ORCH_RUN_ID: %s\n"
+            "- ORCH_SERVER: %s\n"
+            "- ORCH_RUN_DIR: %s\n"
+            "- 결과 보고서 파일(끝내기 전에 반드시 작성): %s\n"
+            "- 세션 간 메시지 도구: %s"
+            % (self.run_id, self.meta.get("server") or server_key(), self.rdir,
+               os.path.join(self.rdir, "result.md"), os.path.join(orch_home(), "bin", "orch-msg"))
+        )
+        parts.append("--- 지시서 ---\n\n" + brief_text)
+        return "\n\n".join(parts)
+
+    def build_agy_cmd(self, prompt, resume):
+        m = self.meta
+        cmd = [
+            agy_bin(),
+            "--model", m.get("model") or "gemini-4-carbon-medium",
+            "--output-format", "stream-json",
+            "--input-format", "stream-json",
+            "--dangerously-skip-permissions",
+        ]
+        if m.get("sandbox"):
+            cmd.append("--sandbox")
+        if resume and self.conversation_id:
+            cmd += ["--conversation", self.conversation_id]
+        return cmd
+
+    def build_cmd(self, resume):
+        m = self.meta
+        cmd = [claude_bin(), "-p",
+               "--model", m.get("model") or "opus",
+               "--effort", m.get("effort") or "medium",
+               "--permission-mode", "auto",
+               "--permission-prompts", "none",
+               "--output-format", "stream-json", "--verbose",
+               "--input-format", "stream-json", "--replay-user-messages",
+               "--include-hook-events",
+               "-n", "orch-%s" % self.run_id]
+        sp = os.path.join(self.rdir, "settings.json")
+        if os.path.exists(sp):
+            cmd += ["--settings", sp]
+        rp = os.path.join(self.rdir, "rules.md")
+        if os.path.exists(rp):
+            with open(rp, encoding="utf-8") as f:
+                rules = f.read().strip()
+            if rules:
+                cmd += ["--append-system-prompt", rules]
+        sid = m.get("session_id")
+        if resume:
+            cmd += ["--resume", sid]
+        else:
+            cmd += ["--session-id", sid]
+        return cmd
+
+    def run_once(self, prompt, resume):
+        env = clean_env()
+        env["ORCH_HOME"] = orch_home()
+        env["ORCH_RUN_DIR"] = self.rdir
+        env["ORCH_RUN_ID"] = self.run_id
+        env["ORCH_SERVER"] = self.meta.get("server") or server_key()
+        cwd = os.path.expanduser(self.meta.get("cwd") or "~")
+        os.makedirs(cwd, exist_ok=True)
+        use_agy = self.agent == "agy"
+        cmd = self.build_agy_cmd(prompt, resume) if use_agy else self.build_cmd(resume)
+        self.saw_result = False
+        self.result_error = None
+        self.turns_base = int(self.status.get("turns") or 0)
+        try:
+            p = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=cwd, env=env, start_new_session=True,
+            )
+        except OSError as e:
+            self.event("error", "%s 를 띄우지 못함: %s" % (self.agent, e), force=True)
+            return 127
+        self._update_runner_json({
+            "claude_pid": p.pid, "agent_pid": p.pid,
+            "cmd": cmd[:1] + [a if len(a) < 300 else a[:60] + "..." for a in cmd[1:]],
+        })
+        errlog = open(os.path.join(self.rdir, "stderr.log"), "ab")
+        err_fd = p.stderr.fileno()
+        self.result_at = self.last_line_at = None
+        self.reaped = False
+        self.bg_tasks, self.wake_at, self.idle_since, self.wait_note, self.crons = {}, None, None, None, 0
+        reading = threading.Event()
+        reading.set()
+
+        def pump_err():
+            while True:
+                try:
+                    rdy, _, _ = select.select([err_fd], [], [], 0.1)
+                except (OSError, ValueError):
+                    break
+                if rdy:
+                    try:
+                        chunk = os.read(err_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    errlog.write(chunk)
+                    errlog.flush()
+                elif not reading.is_set():
+                    break
+
+        th = threading.Thread(target=pump_err, daemon=True)
+        th.start()
+        wd = threading.Thread(target=self.watch_after_result, args=(p, reading), daemon=True)
+        wd.start()
+        self.injected, self.results_seen = [], 0
+        if use_agy:
+            stdin_payload = (json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n").encode("utf-8")
+        else:
+            # claude: 첫 지시를 stream-json 한 줄로 넣고 표준 입력은 열어 둔다(턴 도중 전달용, 위 설명)
+            stdin_payload = self.user_line(prompt)
+            try:  # 넣는 쪽이 막히지 않게 파이프를 넓힌다(F_SETPIPE_SZ, 리눅스). 못 하면 기본 64KB 그대로
+                fcntl.fcntl(p.stdin.fileno(), getattr(fcntl, "F_SETPIPE_SZ", 1031), 1 << 20)
+            except OSError:
+                pass
+            with Lock(self.rdir):
+                self._stdin = p.stdin
+                self._update_runner_json({"stdin_open": True})
+
+        def feed_stdin():
+            if not use_agy:
+                with self._stdin_lock:  # 첫 지시가 다 들어가기 전에 주입이 끼지 않게
+                    try:
+                        p.stdin.write(stdin_payload)
+                        p.stdin.flush()
+                    except (OSError, ValueError):
+                        pass
+                return
+            try:
+                p.stdin.write(stdin_payload)
+                p.stdin.close()
+            except OSError:
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+
+        in_th = threading.Thread(target=feed_stdin, daemon=True)
+        in_th.start()
+        inj_th = None
+        if not use_agy:
+            inj_th = threading.Thread(target=self.inject_loop, args=(p, reading), daemon=True)
+            inj_th.start()
+        raw = open(os.path.join(self.rdir, "raw.jsonl"), "ab")
+        out_fd = p.stdout.fileno()
+        buf = bytearray()
+
+        def handle_raw_line(line_bytes):
+            self.last_line_at = time.time()
+            raw.write(line_bytes)
+            raw.flush()
+            s = line_bytes.decode("utf-8", "replace").strip()
+            if not s:
+                return
+            try:
+                d = json.loads(s)
+            except ValueError:
+                self.event("note", "해석 못 한 출력: %s" % one_line(s, 150))
+                return
+            if isinstance(d, dict):
+                try:
+                    self.handle(d)
+                except Exception as e:  # 한 줄 때문에 실행기가 죽지 않게
+                    self.event("error", "출력 처리 오류: %s" % e)
+
+        cleaned_family = False
+        while True:
+            try:
+                rdy, _, _ = select.select([out_fd], [], [], 0.1)
+            except (OSError, ValueError):
+                break
+            if rdy:
+                try:
+                    chunk = os.read(out_fd, 8192)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                while True:
+                    nl = buf.find(b"\n")
+                    if nl < 0:
+                        break
+                    line = bytes(buf[: nl + 1])
+                    del buf[: nl + 1]
+                    handle_raw_line(line)
+                continue
+            if p.poll() is not None:
+                if not cleaned_family:
+                    cleaned_family = True
+                    left = [pid for pid in family([p.pid]) if pid != p.pid]
+                    if left:
+                        kill_all(left, grace=1.0)
+                    continue
+                # 본체가 이미 죽고 세션 프로세스 묶음도 정리했는데 파이프가 열려 있으면 더 막히지 않고 빠져나간다.
+                break
+        if buf:
+            handle_raw_line(bytes(buf))
+        raw.close()
+        code = p.wait()
+        left = [pid for pid in family([p.pid]) if pid != p.pid]
+        if left:
+            kill_all(left, grace=1.0)
+        reading.clear()
+        in_th.join(timeout=1)
+        if inj_th is not None:
+            inj_th.join(timeout=5)
+            with Lock(self.rdir):
+                self.close_stdin_locked()
+                self.settle_injected_locked()
+        wd.join(timeout=2)
+        th.join(timeout=2)
+        for stream in (p.stdout, p.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        errlog.close()
+        return code
+
+    def watch_after_result(self, p, reading):
+        """마지막 result 뒤에 claude 가 끝나지 않을 때 정상 대기인지 보고, 아니면 끝낸다.
+
+        정상 대기(죽이지 않음): 열린 백그라운드 작업, 예약 깨우기(시각 + WAKE_MARGIN 까지), 살아 있는 자손
+        프로세스 가운데 하나라도 있음. 이때는 지금 칸에 대기 문구를 적는다(state 는 running 그대로).
+        셋 다 없고 ORCH_RESULT_GRACE 초(기본 600) 동안 출력도 없으면 claude 묶음을 끝내고, 상태는 종료 코드가
+        아니라 result 내용으로 정한다(main 참고). 근거가 애매하면 끝내지 않는 쪽이다."""
+        try:
+            grace = float(os.environ.get("ORCH_RESULT_GRACE") or 600)
+        except ValueError:
+            grace = 600.0
+        while reading.is_set() and p.poll() is None:
+            time.sleep(min(1.0, max(grace / 10, 0.05)))
+            ra = self.result_at
+            if ra is None or self.stop_requested() or p.poll() is not None:
+                self.idle_since = None
+                continue
+            why = self.wait_reason(children=True, pid=p.pid)
+            if why:
+                self.idle_since = None
+                if why != self.wait_note:
+                    self.wait_note = why
+                    self.put(force=True, current=one_line("턴 끝, " + why, 80))
+                continue
+            if self.idle_since is None:
+                self.idle_since = time.time()
+                if self.wait_note:
+                    self.wait_note = None
+                    self.put(force=True, current="턴 끝")
+            quiet_since = max(ra, self.last_line_at or ra, self.idle_since)
+            if time.time() - quiet_since < grace:
+                continue
+            self.reaped = True
+            self.event("note", "result 뒤 %d초 동안 백그라운드 작업, 예약 깨우기, 자식 프로세스 없이 %s 가 끝나지 않아 "
+                       "실행기가 끝냄(pid %d)" % (grace, self.agent, p.pid),
+                       current="결과 뒤 남은 %s 를 끝냄" % self.agent, force=True)
+            kill_all(family([p.pid]))
+            return
+
+    def pending_inbox(self):
+        priv = read_json(os.path.join(self.rdir, "runner.json"), {}) or {}
+        done = set(priv.get("inbox_done") or [])
+        ib = os.path.join(self.rdir, "inbox")
+        try:
+            names = sorted(n for n in os.listdir(ib) if re.match(r"^\d{3}\.md$", n))
+        except OSError:
+            names = []
+        return [n for n in names if n not in done]
+
+    def mark_inbox(self, name):
+        with self._runner_lock:
+            path = os.path.join(self.rdir, "runner.json")
+            priv = read_json(path, {}) or {}
+            done = priv.setdefault("inbox_done", [])
+            if name not in done:
+                done.append(name)
+            write_json(path, priv, mode=0o600)
+
+    def unmark_inbox(self, name):
+        with self._runner_lock:
+            path = os.path.join(self.rdir, "runner.json")
+            priv = read_json(path, {}) or {}
+            priv["inbox_done"] = [n for n in (priv.get("inbox_done") or []) if n != name]
+            write_json(path, priv, mode=0o600)
+
+    # 턴 도중 전달(claude 만) ------------------------------------------------
+    # claude 를 --input-format stream-json 으로 띄우고 표준 입력을 열어 둔다. 실행기가 inbox 에 새 것이
+    # 생기면 user 메시지 한 줄로 써 넣고, claude 는 그것을 지금 턴의 다음 도구 결과 뒤에 받아 같은 턴에서
+    # 처리한다(2.1.347 에서 확인, docs/DESIGN.md). 넣기, inbox_done 표시, 표준 입력 닫기는 모두 .lock 을
+    # 잡고 하므로 enqueue 가 본 stdin_open 이 참이면 그 메시지는 반드시 이 claude 의 표준 입력으로 들어간다.
+    # result 가 오면 밀린 것이 있으면 바로 넣어 같은 프로세스가 새 턴으로 잇게 하고, 없으면 표준 입력을
+    # 닫는다(닫은 뒤의 동작은 예전과 같다: 백그라운드 대기, 끝나면 남은 inbox 로 --resume).
+    @staticmethod
+    def user_line(text):
+        return (json.dumps({"type": "user", "message": {"role": "user", "content": text}},
+                           ensure_ascii=False) + "\n").encode("utf-8")
+
+    def close_stdin_locked(self):
+        """.lock 을 잡은 채 부른다."""
+        with self._stdin_lock:
+            f, self._stdin = self._stdin, None
+            if f is not None:
+                try:
+                    f.close()
+                except OSError:
+                    pass
+        self._update_runner_json({"stdin_open": False})
+
+    def inject_pending_locked(self, at_result=False):
+        """.lock 을 잡은 채 부른다. 밀린 inbox 를 보낸 순서(NNN)대로 열린 표준 입력에 써 넣는다. 넣은 수."""
+        n = 0
+        if self.stop_requested():
+            return 0
+        for name in self.pending_inbox():
+            text = self._read_inbox(name)
+            with self._stdin_lock:
+                f = self._stdin
+                if f is None:
+                    return n
+                try:
+                    f.write(self.user_line(text))
+                    f.flush()
+                except (OSError, ValueError) as e:
+                    self.event("note", "턴 도중 전달 실패(%s): %s. 이 claude 가 끝난 뒤 이어 보냄" % (name, e))
+                    self.close_stdin_locked()
+                    return n
+            self.mark_inbox(name)
+            self.injected.append({"name": name, "text": text, "echoed": False, "results": self.results_seen})
+            sender = self._inbox_side(name).get("from")
+            how = "턴 끝에 이어 넣은" if at_result else "턴 도중 전달된"
+            extra = {"midturn": not at_result, "inbox": name}
+            if sender and sender != "orchestrator":
+                self.event("send", "%s 메시지(%s, %s 가 보냄)" % (how, name, sender), detail=text,
+                           current="%s 의 메시지 받음(턴 도중)" % sender, force=True, extra=extra)
+            else:
+                # 오케스트레이터의 지시는 사람 확인을 푼다(동료의 말은 풀지 않는다)
+                self.clear_human_all("%s 지시 %s" % ("턴 끝에 이어 넣은" if at_result else "턴 도중", name))
+                self.event("send", "%s 지시(%s): %s" % (how, name, one_line(text, 150)), detail=text,
+                           current="턴 도중 지시 받음", force=True, extra=extra)
+            self.step(("send",))
+            n += 1
+        return n
+
+    def note_echo(self, text):
+        """--replay-user-messages 로 돌아온 user 메시지. 넣은 것과 같으면 세션이 받은 것으로 적는다."""
+        for it in self.injected:
+            if not it["echoed"] and it["text"] == text:
+                it["echoed"] = True
+                self.event("note", "턴 도중 지시가 세션에 들어감(%s)" % it["name"],
+                           extra={"midturn": True, "inbox": it["name"]})
+                return
+
+    def after_result_stdin(self):
+        """result 를 받은 뒤. 밀린 것이 있으면 넣어 같은 프로세스가 잇게 하고, 없으면 표준 입력을 닫는다."""
+        if self._stdin is None:
+            return
+        with Lock(self.rdir):
+            if not self.result_error and not self.stop_requested() and self.pending_inbox():
+                if self.inject_pending_locked(at_result=True):
+                    self.result_at = None
+                    return
+            if self._stdin is not None:
+                self.close_stdin_locked()
+
+    def inject_loop(self, p, reading):
+        try:
+            iv = float(os.environ.get("ORCH_INJECT_INTERVAL") or 0.5)
+        except ValueError:
+            iv = 0.5
+        while reading.is_set() and p.poll() is None and self._stdin is not None:
+            time.sleep(iv)
+            if self._stdin is None or self.stop_requested():
+                continue
+            try:
+                if not self.pending_inbox():  # 대부분 비어 있으니 잠그기 전에 본다
+                    continue
+                with Lock(self.rdir):
+                    self.inject_pending_locked()
+            except Exception as e:  # 주입 하나 때문에 실행기가 죽지 않게
+                self.event("error", "턴 도중 전달 오류: %s" % e)
+
+    def settle_injected_locked(self):
+        """claude 가 끝난 뒤(.lock 을 잡은 채). 넣었는데 세션이 받았다는 표시(replay)도 없고 그 뒤 result 도
+        없이 끝났으면 받지 못한 것으로 보고 inbox_done 에서 빼서 다음에 이어 보내게 한다."""
+        for it in self.injected:
+            if not it["echoed"] and self.results_seen <= it["results"]:
+                self.unmark_inbox(it["name"])
+                self.event("note", "턴 도중 넣은 %s 를 세션이 받은 표시 없이 claude 가 끝나 다시 보낼 차례로 되돌림"
+                           % it["name"], force=True)
+        self.injected = []
+
+    def stop_requested(self):
+        return os.path.exists(os.path.join(self.rdir, "stop_requested"))
+
+    def run_agy_verify(self, vpath):
+        """agy 세션용 verify.sh 실행. 결과를 status.json 의 verify 와 events.jsonl 에 남긴다."""
+        self.step(("stop",))
+        env = clean_env()
+        env["ORCH_HOME"] = orch_home()
+        env["ORCH_RUN_DIR"] = self.rdir
+        env["ORCH_RUN_ID"] = self.run_id
+        env["ORCH_SERVER"] = self.meta.get("server") or server_key()
+        cwd = os.path.expanduser(self.meta.get("cwd") or "~")
+        if not os.path.isdir(cwd):
+            cwd = self.rdir
+        try:
+            timeout = int(os.environ.get("ORCH_VERIFY_TIMEOUT") or 600)
+        except ValueError:
+            timeout = 600
+        vp = subprocess.Popen(["bash", vpath], cwd=cwd, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            out_bytes, _ = vp.communicate(timeout=timeout)
+            out = (out_bytes or b"").decode("utf-8", "replace")
+            vcode = vp.returncode
+        except subprocess.TimeoutExpired:
+            kill_all(family([vp.pid]), grace=1.0)
+            try:
+                os.killpg(vp.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            out_bytes, _ = vp.communicate()
+            out = (out_bytes or b"").decode("utf-8", "replace") + ("\n[%d초 안에 끝나지 않음]" % timeout)
+            vcode = -1
+        finally:
+            left = family([vp.pid])
+            if left:
+                kill_all(left, grace=1.0)
+        detail = ("종료 코드 %s\n%s" % (vcode, out))[-500:] if vcode != 0 else out[-500:]
+        vstate = "pass" if vcode == 0 else "fail"
+        vinfo = {"state": vstate, "at": now(), "detail": detail}
+        with Lock(self.rdir, STATUS_LOCK):
+            disk = read_json(os.path.join(self.rdir, "status.json"), {}) or {}
+            disk["verify"] = vinfo
+            write_json(os.path.join(self.rdir, "status.json"), disk)
+        self.status["verify"] = vinfo
+        if vcode == 0:
+            self.event("note", "검증(verify.sh) 통과", detail=out.strip() or None, current="검증 통과", force=True)
+            return True, 0, out
+        return False, vcode, out
+
+    def main(self):
+        with Lock(self.rdir):  # spawn/send 가 pid 를 다 적을 때까지 기다린다
+            self.status = read_json(os.path.join(self.rdir, "status.json"), {}) or self.status
+        self.put(force=True, pid=os.getpid(), state="starting", ended_at=None, exit_code=None)
+        self._update_runner_json({"stdin_open": False})
+        resume = self.resume
+        verify_bounces = 0
+        try:
+            max_verify_bounces = int(os.environ.get("ORCH_VERIFY_MAX_BOUNCES") or 8)
+        except ValueError:
+            max_verify_bounces = 8
+        if resume:
+            pend = self.pending_inbox()
+            if not pend:
+                self.event("error", "이어 보낼 지시가 없음", force=True)
+                self.finish(1)
+                return
+            name = pend[0]
+            prompt = self._read_inbox(name)
+            if self.agent == "agy" and not self.conversation_id:
+                prompt = self.build_agy_initial_prompt(prompt)
+        else:
+            self.put(force=True, stage="조사", stage_since=now(), bounces=0)
+            if self.agent == "agy":
+                self.event("start", "실행기 시작(agy): %s, 모델 %s" % (
+                    self.meta.get("cwd"), self.meta.get("model")), force=True)
+            else:
+                self.event("start", "실행기 시작: %s, 모델 %s, effort %s" % (
+                    self.meta.get("cwd"), self.meta.get("model"), self.meta.get("effort")), force=True)
+            with open(os.path.join(self.rdir, "brief.md"), encoding="utf-8") as f:
+                brief_text = f.read()
+            prompt = self.build_agy_initial_prompt(brief_text) if self.agent == "agy" else brief_text
+            name = None
+        while True:
+            if name:
+                self.mark_inbox(name)
+                side = self._inbox_side(name)
+                sender = side.get("from")
+                if sender and sender != "orchestrator":
+                    self.event("send", "이어진 메시지(%s, %s 가 보냄)" % (name, sender), detail=prompt,
+                               current="%s 의 메시지 처리 중" % sender, force=True)
+                else:
+                    self.event("send", "이어진 지시(%s): %s" % (name, one_line(prompt, 150)), detail=prompt,
+                               current="이어진 지시 처리 중", force=True)
+                self.step(("send",))
+            code = self.run_once(prompt, resume)
+            self.put(force=True, exit_code=code)
+            if self.reaped and self.saw_result and code != 0:
+                # result 뒤에 실행기가 끝낸 것이라 종료 코드는 신호 값이다. 상태는 result 내용으로 정한다.
+                self.event("note", "%s 종료 코드 %s 는 실행기가 끝낸 것이라 result 로 상태를 정함" % (self.agent, code))
+                code = 0
+            if (self.agent == "agy" and code == 0 and self.saw_result and not self.stop_requested()
+                    and not self.result_error and not (self.status.get("needs_human") or [])):
+                if not result_present(self.rdir):
+                    self.step(("stop",))
+                    if verify_bounces < max_verify_bounces and self.conversation_id:
+                        verify_bounces += 1
+                        self.step(("bounce",))
+                        rp = os.path.join(self.rdir, "result.md")
+                        self.event(
+                            "hook",
+                            "결과 보고서(Stop result.md) 누락으로 돌려보냄(%d/%d)" % (verify_bounces, max_verify_bounces),
+                            current="보고서 누락(%d/%d), 이어서 작성 중" % (verify_bounces, max_verify_bounces),
+                            force=True,
+                        )
+                        prompt = (
+                            "결과 보고서가 없습니다. 끝내기 전에 %s 에 보고서를 쓰세요. "
+                            "한 일, 바꾼 파일, 실제로 실행한 명령과 그 출력, 확인하지 못한 것을 적습니다. "
+                            "하네스가 모든 작업 세션에 요구하는 것이라, 지시서가 파일을 쓰지 말라고 했어도 이 보고서는 씁니다."
+                            % rp
+                        )
+                        resume = True
+                        name = None
+                        self.put(force=True, state="running")
+                        continue
+                else:
+                    vpath = os.path.join(self.rdir, "verify.sh")
+                    if os.path.isfile(vpath):
+                        vok, vcode, vout = self.run_agy_verify(vpath)
+                        if not vok:
+                            if verify_bounces < max_verify_bounces and self.conversation_id:
+                                verify_bounces += 1
+                                self.step(("bounce",))
+                                self.event(
+                                    "hook",
+                                    "검증(Stop verify.sh) 실패로 돌려보냄(종료 코드 %s, %d/%d): %s"
+                                    % (vcode, verify_bounces, max_verify_bounces, one_line(vout, 120)),
+                                    detail=vout,
+                                    current="검증 실패(%d/%d), 이어서 고치는 중" % (verify_bounces, max_verify_bounces),
+                                    force=True,
+                                )
+                                prompt = (
+                                    "검증 명령(verify.sh)이 실패했습니다(종료 코드 %s). 고친 뒤 결과 보고서(%s)에도 "
+                                    "반영하고 다시 끝내세요.\n--- 출력 끝부분 ---\n%s"
+                                    % (vcode, os.path.join(self.rdir, "result.md"), vout[-3000:])
+                                )
+                                resume = True
+                                name = None
+                                self.put(force=True, state="running")
+                                continue
+                            if verify_bounces >= max_verify_bounces:
+                                self.human(
+                                    "blocked",
+                                    "검증(verify.sh)을 %d번 돌려보냈지만 풀리지 않아 놓아 줌" % max_verify_bounces,
+                                )
+            with Lock(self.rdir):
+                if not self.stop_requested():
+                    pend = self.pending_inbox()
+                    if pend and code == 0 and self.saw_result and not self.result_error:
+                        name = pend[0]
+                        prompt = self._read_inbox(name)
+                        if self.agent == "agy" and not self.conversation_id:
+                            prompt = self.build_agy_initial_prompt(prompt)
+                        resume = True
+                        verify_bounces = 0
+                        sender = self._inbox_side(name).get("from")
+                        if sender and sender != "orchestrator":
+                            self.put(force=True, state="running")  # 동료의 말은 사람 확인을 풀지 않는다
+                        else:
+                            # 오케스트레이터의 이어진 지시가 사람 확인을 푼다. 비운 항목은 human_acked 에 남겨
+                            # 디스크 값과 다시 합칠 때 되살아나지 않게 한다.
+                            self.clear_human_all("이어진 지시 %s" % name)
+                            self.put(force=True, state="running")
+                        continue
+                self.finish(code)
+                return
+
+    def _inbox_side(self, name):
+        return read_json(os.path.join(self.rdir, "inbox", name[:-3] + ".json"), {}) or {}
+
+    def _read_inbox(self, name):
+        with open(os.path.join(self.rdir, "inbox", name), encoding="utf-8") as f:
+            return f.read()
+
+    def finish(self, code):
+        disk = read_json(os.path.join(self.rdir, "status.json"), {}) or {}
+        verify = (disk.get("verify") or self.status.get("verify") or {})
+        merge_human(self.status, disk)
+        present = result_present(self.rdir)
+        nh = self.status.get("needs_human") or []
+        if self.stop_requested():
+            state, why = "stopped", "멈춤"
+        elif self.result_error:
+            if code != 0:
+                state, why = "failed", "마지막 턴이 오류로 끝남(종료 코드 %s, %s)" % (code, self.result_error)
+            else:
+                state, why = "failed", "마지막 턴이 오류로 끝남(%s)" % self.result_error
+        elif code != 0:
+            state, why = "failed", "%s 가 비정상 종료(종료 코드 %s)" % (self.agent, code)
+        elif not self.saw_result:
+            state, why = "failed", "%s 가 result 없이 종료됨" % self.agent
+        elif nh:
+            state, why = "waiting", "사람 확인 대기: %s" % nh[-1].get("text", "")
+        elif not present:
+            state, why = "failed", "결과 보고서(result.md)가 없음"
+        elif verify.get("state") == "fail":
+            state, why = "failed", "검증 실패"
+        else:
+            state, why = "done", "완료"
+        self.put(force=True, state=state, ended_at=now(), exit_code=code,
+                 result_present=present, current=one_line(why, 80))
+        self.event("note" if state in ("done", "waiting", "stopped") else "error",
+                   "실행기 끝: %s (%s)" % (state, why), force=True)
+
+
+def cmd_supervise(run_id, resume):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    sup = Supervisor(run_id, resume)
+    try:
+        sup.main()
+    except Exception as e:
+        append_event(sup.rdir, "error", "실행기 오류: %s" % e)
+        sup.put(force=True, state="failed", ended_at=now(), current="실행기 오류")
+        raise
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd = argv[1]
+    if cmd == "version":
+        print(AGENT_VERSION)
+        return 0
+    if len(argv) < 3:
+        die("run_id 가 필요함")
+    rid = argv[2]
+    table = {"spawn": cmd_spawn, "send": cmd_send, "stop": cmd_stop, "status": cmd_status,
+             "rm": cmd_rm, "pack": cmd_pack, "diff": cmd_diff, "deliver": cmd_deliver,
+             "msg-event": cmd_msg_event, "human": cmd_human, "ack": cmd_ack}
+    if cmd == "_supervise":
+        cmd_supervise(rid, "--resume" in argv[3:])
+        return 0
+    if cmd == "outbox-ack":
+        cmd_outbox_ack(rid, argv[3] if len(argv) > 3 else "")
+        return 0
+    if cmd not in table:
+        die("모르는 명령: %s" % cmd)
+    table[cmd](rid)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

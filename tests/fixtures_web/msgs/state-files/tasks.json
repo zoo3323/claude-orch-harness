@@ -1,0 +1,25 @@
+{
+ "tasks": [
+  {
+   "id": "1",
+   "title": "라벨 불러오기",
+   "project": "모델 연구",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "loader-fix-7a10",
+    "review-loader-fix-7a11"
+   ]
+  },
+  {
+   "id": "2",
+   "title": "상한 실험",
+   "project": "모델 연구",
+   "state": "doing",
+   "note": "",
+   "runs": [
+    "head-upper-a2f1"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "doc-write-0007",
+  "server": "gpu-c",
+  "name": "doc-write",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-002954742589",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-1200"
+ },
+ "status": {
+  "id": "doc-write-0007",
+  "state": "running",
+  "pid": 40014,
+  "started_at": "@-1200",
+  "updated_at": "@-30",
+  "ended_at": null,
+  "last_activity_at": "@-30",
+  "current": "보고서 3절 쓰는 중",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# doc-write\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-1200",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

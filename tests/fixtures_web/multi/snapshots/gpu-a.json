@@ -1,0 +1,307 @@
+{
+ "server": "gpu-a",
+ "host": "gpu-a",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.339",
+ "resources": {
+  "cpu_pct": 4.0,
+  "load1": 0.3,
+  "cores": 24,
+  "mem_used_gb": 6.1,
+  "mem_total_gb": 62.0,
+  "disk_free_gb": 777.0,
+  "disk_total_gb": 1832.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 4090",
+   "util_pct": 0,
+   "mem_used_mb": 18,
+   "mem_total_mb": 24564,
+   "temp_c": 38,
+   "procs": []
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "desc": "gpu-a CUDA 와 torch 판이 맞는지 확인",
+    "id": "cuda-probe-77e2",
+    "server": "gpu-a",
+    "name": "cuda-probe",
+    "task": null,
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-000452635145",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-200"
+   },
+   "status": {
+    "id": "cuda-probe-77e2",
+    "state": "running",
+    "pid": 40015,
+    "started_at": "@-200",
+    "updated_at": "@-20",
+    "ended_at": null,
+    "last_activity_at": "@-20",
+    "current": "nvcc 버전과 uv 환경의 torch 빌드 비교",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "조사",
+    "stage_since": "@-200",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-200",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-190",
+     "kind": "msg",
+     "dir": "in",
+     "peer": "head-upper-a2f1",
+     "summary": "받음 head-upper-a2f1: gpu-a 의 torch 가 몇 판인지, cu128 빌드인지 알려 줄 수 있나요?",
+     "detail": null
+    },
+    {
+     "ts": "@-140",
+     "kind": "msg",
+     "dir": "out",
+     "peer": "head-upper-a2f1",
+     "summary": "보냄 head-upper-a2f1: torch 2.9 와 cu128 로 맞춰 두었음, 그대로 써도 됨",
+     "detail": null
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: nvcc 버전과 uv 환경의 torch 빌드 비교"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "발표용 그래프 다시 그리기",
+    "id": "figures-3b5c",
+    "server": "gpu-a",
+    "name": "figures",
+    "task": "6",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-001115153801",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-4000"
+   },
+   "status": {
+    "id": "figures-3b5c",
+    "state": "failed",
+    "pid": null,
+    "started_at": "@-4000",
+    "updated_at": "@-3500",
+    "ended_at": "@-3500",
+    "last_activity_at": "@-3500",
+    "current": "그림 생성 스크립트 오류로 멈춤",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": 0,
+    "result_present": true,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "테스트",
+    "stage_since": "@-3600",
+    "bounces": 1
+   },
+   "recent_events": [
+    {
+     "ts": "@-4000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 그림 생성 스크립트 오류로 멈춤"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "라벨 파서가 빈 줄을 건너뛰는 문제 고치기",
+    "id": "parser-fix-5d21",
+    "server": "gpu-a",
+    "name": "parser-fix",
+    "task": "1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-000196074691",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-6000"
+   },
+   "status": {
+    "id": "parser-fix-5d21",
+    "state": "done",
+    "pid": null,
+    "started_at": "@-6000",
+    "updated_at": "@-4200",
+    "ended_at": "@-4200",
+    "last_activity_at": "@-4200",
+    "current": "완료",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": 0,
+    "result_present": true,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "검증",
+    "stage_since": "@-4300",
+    "bounces": 1
+   },
+   "recent_events": [
+    {
+     "ts": "@-6000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 완료"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "v1·v2 점수 표를 보고서 양식으로 정리",
+    "id": "score-table-88c0",
+    "server": "gpu-a",
+    "name": "score-table",
+    "task": "1",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-003366608988",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-5000"
+   },
+   "status": {
+    "id": "score-table-88c0",
+    "state": "done",
+    "pid": null,
+    "started_at": "@-5000",
+    "updated_at": "@-3000",
+    "ended_at": "@-3000",
+    "last_activity_at": "@-3000",
+    "current": "완료",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": 0,
+    "result_present": true,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "검증",
+    "stage_since": "@-3100",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-5000",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 완료"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "desc": "score-table 결과 검토",
+    "id": "review-score-table-91aa",
+    "server": "gpu-a",
+    "name": "review-score-table",
+    "task": "1",
+    "kind": "review",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/work/research",
+    "session_id": "00000000-0000-4000-8000-001694510118",
+    "sandbox": true,
+    "review_of": "score-table-88c0",
+    "created_at": "@-2900"
+   },
+   "status": {
+    "id": "review-score-table-91aa",
+    "state": "done",
+    "pid": null,
+    "started_at": "@-2900",
+    "updated_at": "@-2400",
+    "ended_at": "@-2400",
+    "last_activity_at": "@-2400",
+    "current": "완료",
+    "turns": 7,
+    "cost_usd": 0.6,
+    "exit_code": 0,
+    "result_present": true,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": [],
+    "stage": "판정",
+    "stage_since": "@-2500",
+    "bounces": 0
+   },
+   "recent_events": [
+    {
+     "ts": "@-2900",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    },
+    {
+     "ts": "@-20",
+     "kind": "tool",
+     "summary": "Bash: 완료"
+    }
+   ]
+  }
+ ]
+}

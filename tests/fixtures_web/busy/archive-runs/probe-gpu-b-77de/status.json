@@ -1,0 +1,20 @@
+{
+ "id": "probe-gpu-b-77de",
+ "state": "stopped",
+ "pid": null,
+ "started_at": "@-30000",
+ "updated_at": "@-29500",
+ "ended_at": "@-29500",
+ "last_activity_at": "@-29500",
+ "current": "orch stop 으로 멈춤",
+ "turns": 3,
+ "cost_usd": 0.02,
+ "exit_code": -15,
+ "result_present": false,
+ "verify": {
+  "state": "none",
+  "at": null,
+  "detail": ""
+ },
+ "needs_human": []
+}

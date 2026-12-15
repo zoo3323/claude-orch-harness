@@ -1,0 +1,46 @@
+{
+ "meta": {
+  "id": "hooks-0b42",
+  "server": "gpu-c",
+  "name": "hooks",
+  "task": "harness-0",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-001584929229",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-12"
+ },
+ "status": {
+  "id": "hooks-0b42",
+  "state": "starting",
+  "pid": 40010,
+  "started_at": "@-8",
+  "updated_at": "@-8",
+  "ended_at": null,
+  "last_activity_at": "@-8",
+  "current": "",
+  "turns": 0,
+  "cost_usd": 0.0,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# 과제 C: 훅과 양식\n\n훅 두 개를 만든다.\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-8",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  }
+ ]
+}

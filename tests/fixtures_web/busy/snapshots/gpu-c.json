@@ -1,0 +1,135 @@
+{
+ "server": "gpu-c",
+ "host": "gpu-c",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.340",
+ "resources": {
+  "cpu_pct": 18.2,
+  "load1": 1.4,
+  "cores": 16,
+  "mem_used_gb": 9.3,
+  "mem_total_gb": 15.5,
+  "disk_free_gb": 154.0,
+  "disk_total_gb": 915.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 3060",
+   "util_pct": 3,
+   "mem_used_mb": 412,
+   "mem_total_mb": 12288,
+   "temp_c": 44,
+   "procs": []
+  }
+ },
+ "runs": [
+  {
+   "meta": {
+    "id": "web-ui-7c1e",
+    "server": "gpu-c",
+    "name": "web-ui",
+    "task": "harness-0",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-004020538018",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-1510"
+   },
+   "status": {
+    "id": "web-ui-7c1e",
+    "state": "running",
+    "pid": 40011,
+    "started_at": "@-1500",
+    "updated_at": "@-40",
+    "ended_at": null,
+    "last_activity_at": "@-40",
+    "current": "화면 너비 800px 로 찍어서 간격 확인",
+    "turns": 34,
+    "cost_usd": 1.82,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-640",
+     "kind": "tool",
+     "summary": "Bash: python3 -m unittest discover -s tests -p 'test_web_*.py'"
+    },
+    {
+     "ts": "@-600",
+     "kind": "tool_result",
+     "summary": "Ran 9 tests in 4.1s, OK",
+     "detail": "........\n----------------------------------------------------------------------\nRan 9 tests in 4.102s\n\nOK"
+    },
+    {
+     "ts": "@-300",
+     "kind": "hook",
+     "summary": "post_edit_check: web/server.py 문법 확인 통과"
+    },
+    {
+     "ts": "@-95",
+     "kind": "tool",
+     "summary": "Edit: web/static/app.css"
+    },
+    {
+     "ts": "@-40",
+     "kind": "tool",
+     "summary": "Bash: chrome --headless --screenshot --window-size=800,1400"
+    }
+   ]
+  },
+  {
+   "meta": {
+    "id": "hooks-0b42",
+    "server": "gpu-c",
+    "name": "hooks",
+    "task": "harness-0",
+    "kind": "work",
+    "model": "opus",
+    "effort": "medium",
+    "gpu": false,
+    "cwd": "/srv/orch",
+    "session_id": "00000000-0000-4000-8000-001584929229",
+    "sandbox": true,
+    "review_of": null,
+    "created_at": "@-12"
+   },
+   "status": {
+    "id": "hooks-0b42",
+    "state": "starting",
+    "pid": 40010,
+    "started_at": "@-8",
+    "updated_at": "@-8",
+    "ended_at": null,
+    "last_activity_at": "@-8",
+    "current": "",
+    "turns": 0,
+    "cost_usd": 0.0,
+    "exit_code": null,
+    "result_present": false,
+    "verify": {
+     "state": "none",
+     "at": null,
+     "detail": ""
+    },
+    "needs_human": []
+   },
+   "recent_events": [
+    {
+     "ts": "@-8",
+     "kind": "start",
+     "summary": "세션 시작: opus, effort medium"
+    }
+   ]
+  }
+ ]
+}

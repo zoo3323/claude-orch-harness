@@ -1,0 +1,18 @@
+{
+  "orch-status": {
+    "SessionStart": [
+      {"type": "command", "command": "/usr/bin/python3 ../hooks/orch_status.py", "timeout": 5}
+    ],
+    "PreInvocation": [
+      {"type": "command", "command": "/usr/bin/python3 ../hooks/orch_status.py", "timeout": 5}
+    ],
+    "PostToolUse": [
+      {"matcher": "*", "hooks": [
+        {"type": "command", "command": "/usr/bin/python3 ../hooks/orch_status.py", "timeout": 5}
+      ]}
+    ],
+    "Stop": [
+      {"type": "command", "command": "/usr/bin/python3 ../hooks/orch_status.py", "timeout": 5}
+    ]
+  }
+}

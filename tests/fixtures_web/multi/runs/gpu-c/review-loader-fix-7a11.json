@@ -1,0 +1,71 @@
+{
+ "meta": {
+  "desc": "loader-fix 결과 검토",
+  "id": "review-loader-fix-7a11",
+  "server": "gpu-c",
+  "name": "review-loader-fix",
+  "task": "1",
+  "kind": "review",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-003301680197",
+  "sandbox": true,
+  "review_of": "loader-fix-7a10",
+  "created_at": "@-1500"
+ },
+ "status": {
+  "id": "review-loader-fix-7a11",
+  "state": "done",
+  "pid": null,
+  "started_at": "@-1500",
+  "updated_at": "@-75",
+  "ended_at": "@-75",
+  "last_activity_at": "@-75",
+  "current": "판정: 반려",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": 0,
+  "result_present": true,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "판정",
+  "stage_since": "@-80",
+  "bounces": 0
+ },
+ "brief": "# 검토\n",
+ "result": "판정: 반려\n\ntest_empty 실패\n",
+ "events": [
+  {
+   "ts": "@-1500",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-900",
+   "kind": "msg",
+   "dir": "in",
+   "peer": "loader-fix-7a10",
+   "summary": "받음 loader-fix-7a10: 고쳤습니다. 빈 줄 분기를 load_rows 로 옮김",
+   "detail": null
+  },
+  {
+   "ts": "@-70",
+   "kind": "msg",
+   "dir": "out",
+   "peer": "loader-fix-7a10",
+   "summary": "보냄 loader-fix-7a10: 반려: tests/test_loader.py::test_empty 가 아직 실패함",
+   "detail": null
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: 판정: 반려"
+  }
+ ]
+}

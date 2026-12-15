@@ -1,0 +1,4 @@
+{
+ "_fixture": "error",
+ "_error": "orch-agent 종료 코드 1: Traceback (most recent call last): ... KeyError: 'gpu'"
+}

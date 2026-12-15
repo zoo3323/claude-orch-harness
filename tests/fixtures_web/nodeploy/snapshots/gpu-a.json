@@ -1,0 +1,25 @@
+{
+ "server": "gpu-a",
+ "host": "gpu-a",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.339",
+ "resources": {
+  "cpu_pct": 4.0,
+  "load1": 0.3,
+  "cores": 24,
+  "mem_used_gb": 6.1,
+  "mem_total_gb": 62.0,
+  "disk_free_gb": 777.0,
+  "disk_total_gb": 1832.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 4090",
+   "util_pct": 0,
+   "mem_used_mb": 18,
+   "mem_total_mb": 24564,
+   "temp_c": 38,
+   "procs": []
+  }
+ },
+ "runs": []
+}

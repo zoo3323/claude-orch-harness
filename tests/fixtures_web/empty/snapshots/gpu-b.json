@@ -1,0 +1,25 @@
+{
+ "server": "gpu-b",
+ "host": "gpu-b",
+ "ts": "@0",
+ "agent_version": 1,
+ "claude_version": "2.1.332",
+ "resources": {
+  "cpu_pct": 2.0,
+  "load1": 0.1,
+  "cores": 16,
+  "mem_used_gb": 3.2,
+  "mem_total_gb": 31.0,
+  "disk_free_gb": 97.0,
+  "disk_total_gb": 457.0,
+  "gpu": {
+   "name": "NVIDIA GeForce RTX 5080",
+   "util_pct": 0,
+   "mem_used_mb": 10,
+   "mem_total_mb": 16303,
+   "temp_c": 36,
+   "procs": []
+  }
+ },
+ "runs": []
+}

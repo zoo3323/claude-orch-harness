@@ -1,0 +1,16 @@
+{
+ "id": "lit-survey-1a2b",
+ "server": "gpu-a",
+ "name": "lit-survey",
+ "task": "3",
+ "kind": "work",
+ "model": "opus",
+ "effort": "medium",
+ "gpu": false,
+ "cwd": "/srv/orch",
+ "session_id": "00000000-0000-4000-8000-001312220367",
+ "sandbox": true,
+ "review_of": null,
+ "created_at": "@-90000",
+ "archived_at": "@-80000"
+}

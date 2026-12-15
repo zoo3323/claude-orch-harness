@@ -1,0 +1,17 @@
+{
+ "review-loader-fix-7a11": {
+  "writer": "loader-fix-7a10",
+  "writer_server": "gpu-c",
+  "reviewer": "review-loader-fix-7a11",
+  "reviewer_server": "gpu-c",
+  "max_rounds": 3,
+  "round": 2,
+  "state": "open",
+  "phase": "fixing",
+  "created_at": "@-1500",
+  "updated_at": "@-70",
+  "await_review": null,
+  "await_writer": "001.md",
+  "note": ""
+ }
+}

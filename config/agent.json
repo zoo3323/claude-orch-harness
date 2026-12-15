@@ -1,0 +1,6 @@
+{
+ "agent": "claude",
+ "agy_model": "gemini-4-carbon-medium",
+ "claude_model": "opus",
+ "claude_effort": "medium"
+}

@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""시험용 가짜 claude. 진짜 `claude -p --output-format stream-json --verbose` 와 같은 모양의 줄을 낸다.
+
+모드 고르기: 환경 변수 FAKE_CLAUDE_MODE, 없으면 프롬프트 안의 `FAKE_MODE: <모드>` 줄, 없으면 ok.
+  ok        도구 한 번 쓰고 $ORCH_RUN_DIR/result.md 를 쓰고 정상 종료
+  noresult  ok 와 같지만 result.md 를 쓰지 않음
+  deny      Bash 가 권한 규칙에 거부됨(permission_denied, tool_result_meta, permission_denials). 그 뒤 Write 로 이어 감
+  denylast  deny 와 같지만 거부 뒤 도구 호출 없이 바로 성공으로 턴을 끝냄(result.md 는 사건 없이 씀)
+  question  AskUserQuestion 을 부름
+  hook      Stop 훅이 종료 코드 2 로 돌려보낸 기록을 냄
+  giveup    result.md 를 쓰지 않고 진짜 Stop 훅(remote/hooks/stop_gate.py)을 9번 부른다. 8번 돌려보낸 뒤
+            놓아 주며 status.json 에 blocked 를 남기는지, 실행기가 그 값을 지키는지 보는 용도
+  crash     중간에 종료 코드 3 으로 죽음(result 줄 없음)
+  error     result 가 is_error 로 끝나고 종료 코드 1
+  stages    단계 추정 시험용 흐름: 읽기만 -> 고치기 -> 테스트 명령 -> 보고서 쓰기 -> Stop 훅 -> 훅이 돌려보냄
+            -> 다시 고치기 -> 테스트 -> Stop 훅 통과
+  long      자식 프로세스(sleep)를 띄우고 오래 돎(멈추기 시험). 자식 pid 를 $ORCH_RUN_DIR/fake_child.pid 에 씀
+  linger    ok 와 같이 끝까지 가서 result 를 낸 뒤 할 일도 자식도 없이 끝나지 않음. pid 는 fake_linger.pid
+  bgwait    백그라운드 작업(자식 sleep FAKE_BG_SECONDS 초, 기본 3)을 걸고 result 를 낸 뒤 조용히 기다리다가 자식이
+            끝나면 task 사건을 내고 새 턴을 돌아 result.md 를 쓰고 result 를 또 냄(진짜 claude 2.1.341 의 모양)
+  bgquiet   bgwait 와 같지만 백그라운드 사건 줄을 내지 않음(자식 프로세스만 근거)
+  wakeup    자식 없이 ScheduleWakeup(delaySeconds=FAKE_BG_SECONDS)을 부르고 result 뒤 그만큼 조용히 있다가 새 턴
+  lingererr error 와 같이 오류 result 를 낸 뒤 끝나지 않음
+  steer     도구(Bash sleep)를 FAKE_STEER_STEPS 번(기본 6) 차례로 부르고, 부를 때마다 FAKE_STEER_SLEEP 초(기본 0.5)
+            걸린다. 턴 도중 들어온 지시는 도구 결과 뒤에 받는다(아래)
+  slowend   ok 와 같이 가다가 result 바로 앞에서 $ORCH_RUN_DIR/fake_at_end 를 만들고 FAKE_END_PAUSE 초(기본 2)
+            동안 표준 입력을 보지 않은 채 멈췄다가 result 를 냄(턴이 끝나는 순간과 겹친 지시 시험용)
+  deaf      slowend 처럼 멈췄다가 들어온 지시를 받지 않고 result 없이 종료 코드 3 으로 죽음
+--input-format stream-json 이면 진짜처럼 첫 줄의 user 메시지를 지시로 읽고 표준 입력을 계속 읽는다. 턴 도중
+들어온 user 메시지는 도구 결과 뒤와 마지막 result 앞에서 받아(--replay-user-messages 면 그 메시지를 되돌려
+찍고) "턴 도중 받은 지시" 글을 내고 $ORCH_RUN_DIR/fake_steer.jsonl 과 result.md 에 적는다. result 뒤에 들어온
+것은 같은 프로세스에서 새 턴(init, result)으로 처리하고, 표준 입력이 닫히면 끝난다(진짜 claude 2.1.347 의 모양).
+`auto-mode config` 는 --settings 파일의 hard_deny 를 합쳐 낸다(FAKE_SETTINGS_IGNORED=1 이면 버림).
+FAKE_CLAUDE_DELAY(초, 기본 0.05)로 줄 사이 간격을 정한다.
+FAKE_REVIEW_VERDICTS="반려,통과" 를 주면 검토 세션(meta.kind 가 review)은 부를 때마다 차례로 그 판정을
+result.md 맨 위에 새로 쓴다(처음 실행이 첫 값, 이어 받을 때마다 다음 값. 모자라면 마지막 값).
+매 실행마다 $ORCH_RUN_DIR/fake_calls.jsonl 에 인자, 세션 id, 일부 환경 변수를 덧붙인다.
+"""
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+STREAM = None        # --input-format stream-json 일 때 표준 입력 읽는 쪽
+BASE = {}
+RESULT_SENT = False
+
+
+class StreamIn:
+    def __init__(self):
+        self.q = queue.Queue()
+        self.eof = threading.Event()
+        self.first = self.parse(sys.stdin.buffer.readline())
+        threading.Thread(target=self.pump, daemon=True).start()
+
+    @staticmethod
+    def parse(line):
+        try:
+            d = json.loads(line.decode("utf-8") or "{}")
+        except ValueError:
+            return ""
+        c = (d.get("message") or {}).get("content")
+        return c if isinstance(c, str) else ""
+
+    def pump(self):
+        for line in sys.stdin.buffer:
+            if line.strip():
+                self.q.put(self.parse(line))
+        self.eof.set()
+
+
+def log_steer(text, where):
+    rdir = os.environ.get("ORCH_RUN_DIR")
+    if not rdir:
+        return
+    with open(os.path.join(rdir, "fake_steer.jsonl"), "a") as f:
+        f.write(json.dumps({"t": time.time(), "where": where, "text": text}, ensure_ascii=False) + "\n")
+    with open(os.path.join(rdir, "result.md"), "a") as f:
+        f.write("\n%s 받음: %s\n" % ("턴 도중" if where == "midturn" else "다음 턴에", text.strip()[:100]))
+
+
+def echo(text):
+    if "--replay-user-messages" in sys.argv:
+        out(dict(BASE, type="user", message={"role": "user", "content": text}, isReplay=True))
+
+
+def drain():
+    """턴 도중 들어온 user 메시지를 받는다(진짜 claude 는 도구 결과 뒤에 받는다)."""
+    while STREAM is not None:
+        try:
+            text = STREAM.q.get_nowait()
+        except queue.Empty:
+            return
+        echo(text)
+        log_steer(text, "midturn")
+        out(dict(BASE, type="assistant", message={"role": "assistant", "content": [
+            {"type": "text", "text": "턴 도중 받은 지시: " + (text.strip().splitlines() or [""])[0][:100]}]}))
+
+
+def serve_rest():
+    """result 뒤: 표준 입력이 닫힐 때까지 들어온 것을 새 턴으로 처리한다."""
+    while STREAM is not None:
+        try:
+            text = STREAM.q.get(timeout=0.05)
+        except queue.Empty:
+            if STREAM.eof.is_set() and STREAM.q.empty():
+                return
+            continue
+        out(dict(BASE, type="system", subtype="init", cwd=os.getcwd(), model=arg("--model") or "opus",
+                 permissionMode=arg("--permission-mode") or "default", tools=[]))
+        echo(text)
+        log_steer(text, "next_turn")
+        out(dict(BASE, type="assistant", message={"role": "assistant", "content": [
+            {"type": "text", "text": "이어 받은 지시(같은 프로세스): " + (text.strip().splitlines() or [""])[0][:100]}]}))
+        out(dict(BASE, type="result", subtype="success", is_error=False, num_turns=1, total_cost_usd=0.01,
+                 result="이어 받음", permission_denials=[]))
+
+
+def arg(name):
+    a = sys.argv
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else None
+
+
+def out(d):
+    global RESULT_SENT
+    if d.get("type") == "result":
+        RESULT_SENT = True
+    sys.stdout.write(json.dumps(d, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_DELAY", "0.05")))
+
+
+def main():
+    if "--version" in sys.argv:
+        print("9.9.9 (Claude Code, fake)")
+        return 0
+    if sys.argv[-2:] == ["auto-mode", "config"]:
+        # 진짜처럼 검증에 실패한 설정 파일은 조용히 버린다(sandbox 의 참거짓 키가 bool 이 아니면 실패로 친다).
+        # FAKE_SETTINGS_IGNORED=1 이면 언제나 버린다. 부를 때마다 $FAKE_AUTOMODE_LOG 에 한 줄 남긴다.
+        hard = ["기본 규칙"]
+        path = arg("--settings")
+        if os.environ.get("FAKE_AUTOMODE_LOG"):
+            with open(os.environ["FAKE_AUTOMODE_LOG"], "a") as f:
+                f.write(json.dumps({"settings": path, "cwd": os.getcwd()}) + "\n")
+        try:
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            sb = st.get("sandbox") or {}
+            valid = all(isinstance(sb[k], bool) for k in ("enabled", "failIfUnavailable", "autoAllowBashIfSandboxed")
+                        if k in sb)
+        except (OSError, ValueError, TypeError):
+            st, valid = {}, False
+        if valid and os.environ.get("FAKE_SETTINGS_IGNORED") != "1":
+            hard += [h for h in (st.get("autoMode") or {}).get("hard_deny") or [] if h != "$defaults"]
+        print(json.dumps({"allow": [], "soft_deny": [], "hard_deny": hard, "environment": []}, ensure_ascii=False))
+        return 0
+    if sys.argv[1:3] == ["auth", "status"]:
+        print(json.dumps({"loggedIn": True, "authMethod": "fake"}))
+        return 0
+    global STREAM
+    if "-p" in sys.argv and arg("--input-format") == "stream-json":
+        STREAM = StreamIn()
+        prompt = STREAM.first
+    else:
+        prompt = sys.stdin.read() if "-p" in sys.argv else ""
+    m = re.search(r"FAKE_MODE:\s*([a-z]+)", prompt)
+    mode = os.environ.get("FAKE_CLAUDE_MODE") or (m.group(1) if m else "ok")
+    resumed = arg("--resume")
+    sid = resumed or arg("--session-id") or str(uuid.uuid4())
+    rdir = os.environ.get("ORCH_RUN_DIR")
+    if rdir:
+        with open(os.path.join(rdir, "fake_calls.jsonl"), "a") as f:
+            f.write(json.dumps({
+                "argv": sys.argv[1:], "session_id": sid, "resume": bool(resumed), "mode": mode,
+                "cwd": os.getcwd(), "prompt_head": prompt[:200],
+                "env": {k: os.environ.get(k) for k in ("TMUX", "TMUX_PANE", "ORCH_RUN_DIR", "ORCH_RUN_ID", "ORCH_SERVER")},
+            }) + "\n")
+
+    base = {"session_id": sid}
+    BASE.update(base)
+    out(dict(base, type="system", subtype="hook_started", hook_name="SessionStart:startup", hook_event="SessionStart"))
+    out(dict(base, type="system", subtype="init", cwd=os.getcwd(), model=arg("--model") or "opus",
+             permissionMode=arg("--permission-mode") or "default", tools=["Bash", "Read", "Write"]))
+
+    def assistant(*content):
+        out(dict(base, type="assistant", message={"role": "assistant", "content": list(content)}))
+
+    def tool_result(tid, text, is_error=False, meta=None):
+        d = dict(base, type="user", message={"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": is_error}]})
+        if meta:
+            d["tool_result_meta"] = [meta]
+        out(d)
+        drain()
+
+    def result(n, cost, is_error=False, subtype="success", denials=()):
+        out(dict(base, type="result", subtype=subtype, is_error=is_error, num_turns=n,
+                 total_cost_usd=cost, result="가짜 결과", permission_denials=list(denials)))
+
+    verdicts = [v.strip() for v in os.environ.get("FAKE_REVIEW_VERDICTS", "").split(",") if v.strip()]
+    meta = {}
+    if rdir:
+        try:
+            with open(os.path.join(rdir, "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+    if verdicts and meta.get("kind") == "review" and rdir:
+        with open(os.path.join(rdir, "fake_calls.jsonl")) as f:
+            n = sum(1 for _ in f) - 1
+        v = verdicts[min(n, len(verdicts) - 1)]
+        assistant({"type": "text", "text": "검토 %d번째: %s" % (n + 1, v)})
+        with open(os.path.join(rdir, "result.md"), "w") as f:
+            f.write("판정: %s\n\n가짜 검토 %d번째. 받은 글 첫 줄: %s\n" % (v, n + 1, prompt.strip().splitlines()[0][:100]))
+        result(1, 0.01)
+        return 0
+    if resumed:
+        assistant({"type": "text", "text": "이어서 받은 지시: " + prompt.strip().splitlines()[0][:100]})
+        if rdir:
+            with open(os.path.join(rdir, "result.md"), "a") as f:
+                f.write("\n이어 받음(%s): %s\n" % (sid, prompt.strip()[:100]))
+        drain()
+        result(1, 0.02)
+        return 0
+
+    assistant({"type": "text", "text": "지시서를 읽었다. 시작한다."})
+    assistant({"type": "tool_use", "id": "toolu_1", "name": "Bash",
+               "input": {"command": "ls -la", "description": "폴더 보기"}})
+    tool_result("toolu_1", "total 0\nfile.txt")
+
+    if mode == "stages":
+        def tool(tid, name, inp, res="ok"):
+            assistant({"type": "tool_use", "id": tid, "name": name, "input": inp})
+            tool_result(tid, res)
+
+        def stop_hook(code):
+            out(dict(base, type="system", subtype="hook_started", hook_name="Stop", hook_event="Stop"))
+            out(dict(base, type="system", subtype="hook_response", hook_name="Stop", hook_event="Stop",
+                     exit_code=code, outcome="blocking" if code == 2 else "success",
+                     stderr="verify.sh 실패" if code == 2 else "", stdout="", output=""))
+        tool("s1", "Read", {"file_path": "README.md"})
+        tool("s2", "Grep", {"pattern": "def add"})
+        tool("s3", "Edit", {"file_path": os.path.join(os.getcwd(), "add.py"), "old_string": "a", "new_string": "b"})
+        tool("s4", "Bash", {"command": "python3 -m pytest -q tests/test_add.py"}, "1 failed")
+        tool("s5", "Bash", {"command": "cat add.py"})
+        if rdir:
+            with open(os.path.join(rdir, "result.md"), "w") as f:
+                f.write("# 결과\n\n단계 시험\n")
+        tool("s6", "Write", {"file_path": os.path.join(rdir or "/tmp", "result.md"), "content": "..."})
+        stop_hook(2)
+        tool("s7", "Edit", {"file_path": "add.py", "old_string": "b", "new_string": "c"})
+        tool("s8", "Bash", {"command": "bash $ORCH_RUN_DIR/verify.sh"}, "OK")
+        stop_hook(0)
+        result(9, 0.09)
+        return 0
+    if mode in ("bgwait", "bgquiet", "wakeup"):
+        return bg_wait(base, rdir, mode)
+    if mode == "steer":
+        for i in range(int(os.environ.get("FAKE_STEER_STEPS", "6"))):
+            assistant({"type": "tool_use", "id": "st%d" % i, "name": "Bash",
+                       "input": {"command": "sleep 1; echo step%d" % i}})
+            time.sleep(float(os.environ.get("FAKE_STEER_SLEEP", "0.5")))
+            tool_result("st%d" % i, "step%d" % i)
+        if rdir:
+            with open(os.path.join(rdir, "result.md"), "a") as f:
+                f.write("# 결과\n\nsteer 끝\n")
+        result(8, 0.08)
+        return 0
+    if mode == "crash":
+        sys.stderr.write("가짜 오류: 죽음\n")
+        return 3
+    if mode == "long":
+        child = subprocess.Popen(["sleep", "300"])
+        if rdir:
+            with open(os.path.join(rdir, "fake_child.pid"), "w") as f:
+                f.write(str(child.pid))
+        assistant({"type": "tool_use", "id": "toolu_2", "name": "Bash", "input": {"command": "sleep 300"}})
+        time.sleep(300)
+        return 0
+    denials = []
+    if mode in ("deny", "denylast"):
+        cmd = "cat ~/.secrets/x"
+        assistant({"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": cmd}})
+        msg = "Permission to use Bash with command %s has been denied." % cmd
+        out(dict(base, type="system", subtype="permission_denied", tool_name="Bash", tool_use_id="toolu_9",
+                 decision_reason_type="rule", message=msg))
+        tool_result("toolu_9", msg, True, {"id": "toolu_9", "refused_by": "rule",
+                                          "permission_decision": {"decision": "reject", "source": "config"}})
+        denials.append({"tool_name": "Bash", "tool_use_id": "toolu_9", "tool_input": {"command": cmd}})
+    if mode == "question":
+        assistant({"type": "tool_use", "id": "toolu_q", "name": "AskUserQuestion",
+                   "input": {"questions": [{"question": "어느 서버에 올릴까요?"}]}})
+        tool_result("toolu_q", "Answer questions?", True)
+    if mode == "hook":
+        out(dict(base, type="system", subtype="hook_response", hook_name="Stop", hook_event="Stop",
+                 exit_code=2, outcome="blocking", stderr="result.md 가 없습니다", stdout="", output=""))
+    if mode == "giveup" and rdir:
+        hook = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remote", "hooks", "stop_gate.py")
+        for i in range(9):
+            p = subprocess.run([sys.executable, hook], input=json.dumps({"stop_hook_active": i > 0}).encode(),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out(dict(base, type="system", subtype="hook_response", hook_name="Stop", hook_event="Stop",
+                     exit_code=p.returncode, outcome="blocking" if p.returncode == 2 else "success",
+                     stderr=p.stderr.decode("utf-8", "replace")[:200], stdout="", output=""))
+            assistant({"type": "text", "text": "훅 응답 %d번째, 종료 코드 %d" % (i + 1, p.returncode)})
+    if mode == "denylast" and rdir:  # 거부 바로 뒤에 도구 호출 없이 턴을 끝냄(보고서는 몰래 씀)
+        with open(os.path.join(rdir, "result.md"), "w") as f:
+            f.write("# 결과\n\n거부 뒤 바로 끝냄\n")
+    if mode not in ("noresult", "giveup", "denylast") and rdir:
+        assistant({"type": "tool_use", "id": "toolu_w", "name": "Write",
+                   "input": {"file_path": os.path.join(rdir, "result.md"), "content": "..."}})
+        with open(os.path.join(rdir, "result.md"), "w") as f:
+            f.write("# 결과\n\n가짜 세션이 쓴 보고서. 모드 %s\n" % mode)
+        tool_result("toolu_w", "File created")
+    if mode in ("slowend", "deaf"):
+        if rdir:
+            with open(os.path.join(rdir, "fake_at_end"), "w") as f:
+                f.write(str(time.time()))
+        time.sleep(float(os.environ.get("FAKE_END_PAUSE", "2")))
+        if mode == "deaf":
+            sys.stderr.write("가짜 오류: 받지 않고 죽음\n")
+            return 3
+    else:
+        drain()
+    assistant({"type": "text", "text": "끝났다."})
+    if mode in ("error", "lingererr"):
+        result(3, 0.05, is_error=True, subtype="error_during_execution")
+        if mode == "lingererr":
+            linger(rdir)
+        return 1
+    result(3, 0.05, denials=denials)
+    if mode == "linger":
+        linger(rdir)
+    return 0
+
+
+def linger(rdir):
+    """result 를 낸 뒤 할 일도 자식 프로세스도 없이 끝나지 않는다."""
+    if rdir:
+        with open(os.path.join(rdir, "fake_linger.pid"), "w") as f:
+            f.write(str(os.getpid()))
+    time.sleep(300)
+
+
+def bg_wait(base, rdir, mode):
+    """진짜 claude(2.1.341)에서 본 모양을 흉내 낸다. 백그라운드 작업(자식 sleep)을 걸고 result 를 낸 뒤
+    아무것도 찍지 않고 기다리다가, 자식이 끝나면 task_updated, task_notification, background_tasks_changed([]),
+    새 init 을 내고 새 턴을 돌아 result 를 또 내고 끝난다.
+    bgwait: 사건 줄과 자식 둘 다. bgquiet: 사건 줄 없이 자식만. wakeup: 자식 없이 ScheduleWakeup 만."""
+    secs = float(os.environ.get("FAKE_BG_SECONDS", "3"))
+    tid = "bgtask1"
+    child = None
+    if mode == "wakeup":
+        # 진짜처럼 요청한 delaySeconds(1)보다 실제 깨우기가 늦고, 실제 남은 초는 결과 글에만 있다
+        out(dict(base, type="assistant", message={"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_wk", "name": "ScheduleWakeup",
+             "input": {"delaySeconds": 1, "prompt": "다시 보기", "reason": "시험"}}]}))
+        out(dict(base, type="user", message={"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_wk",
+             "content": "Next wakeup scheduled for 08:10:00 (in %ds). If you owe the user a status update ..." % int(secs)}]}))
+    else:
+        child = subprocess.Popen(["sleep", str(secs)], stdout=subprocess.DEVNULL)
+        out(dict(base, type="assistant", message={"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_bg", "name": "Bash",
+             "input": {"command": "sleep %s" % secs, "run_in_background": True}}]}))
+        if mode == "bgwait":
+            out(dict(base, type="system", subtype="background_tasks_changed",
+                     tasks=[{"task_id": tid, "task_type": "local_bash", "description": "가짜 백그라운드 sleep"}]))
+            out(dict(base, type="system", subtype="task_started", task_id=tid, is_backgrounded=True,
+                     description="가짜 백그라운드 sleep", task_type="local_bash"))
+    if rdir:
+        with open(os.path.join(rdir, "fake_bg.pid"), "w") as f:
+            f.write("%d %d" % (os.getpid(), child.pid if child else 0))
+    out(dict(base, type="assistant", message={"role": "assistant", "content": [{"type": "text", "text": "STARTED"}]}))
+    out(dict(base, type="result", subtype="success", is_error=False, num_turns=2, total_cost_usd=0.01,
+             result="STARTED", permission_denials=[]))
+    if child:
+        child.wait()
+    else:
+        time.sleep(secs)
+    if mode == "bgwait":
+        out(dict(base, type="system", subtype="task_updated", task_id=tid, patch={"status": "completed"}))
+        out(dict(base, type="system", subtype="task_notification", task_id=tid, status="completed"))
+        out(dict(base, type="system", subtype="background_tasks_changed", tasks=[]))
+    out(dict(base, type="system", subtype="init", cwd=os.getcwd(), model="opus", permissionMode="auto", tools=[]))
+    if rdir:
+        with open(os.path.join(rdir, "result.md"), "w") as f:
+            f.write("# 결과\n\n백그라운드 작업이 끝난 뒤 다시 깨어나 쓴 보고서(%s)\n" % mode)
+    out(dict(base, type="assistant", message={"role": "assistant", "content": [{"type": "text", "text": "FINISHED"}]}))
+    out(dict(base, type="result", subtype="success", is_error=False, num_turns=1, total_cost_usd=0.02,
+             result="FINISHED", permission_denials=[]))
+    return 0
+
+
+if __name__ == "__main__":
+    rc = main()
+    if RESULT_SENT and STREAM is not None:
+        serve_rest()
+    if STREAM is not None:
+        # 표준 입력을 읽는 데몬 스레드가 막혀 있으면 보통 종료가 abort(-6)될 수 있어 바로 끝낸다
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc or 0)
+    sys.exit(rc)

@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "seg-aug-0004",
+  "server": "gpu-b",
+  "name": "seg-aug",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-003976495461",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-7000"
+ },
+ "status": {
+  "id": "seg-aug-0004",
+  "state": "done",
+  "pid": null,
+  "started_at": "@-7000",
+  "updated_at": "@-5000",
+  "ended_at": "@-5000",
+  "last_activity_at": "@-5000",
+  "current": "증강 자료 1.2만 장 만들기 끝",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": 0,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# seg-aug\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-7000",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

@@ -1,0 +1,7 @@
+/state/
+/archive/
+/config/servers.json
+/STATE.md
+__pycache__/
+*.pyc
+.pytest_cache/

@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "id": "seg-infer-0006",
+  "server": "gpu-b",
+  "name": "seg-infer",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/orch",
+  "session_id": "00000000-0000-4000-8000-002297792405",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-5"
+ },
+ "status": {
+  "id": "seg-infer-0006",
+  "state": "starting",
+  "pid": 40014,
+  "started_at": "@-5",
+  "updated_at": "@-30",
+  "ended_at": null,
+  "last_activity_at": "@-30",
+  "current": "",
+  "turns": 5,
+  "cost_usd": 0.5,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": []
+ },
+ "brief": "# seg-infer\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-5",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-30",
+   "kind": "tool",
+   "summary": "Bash: ls"
+  }
+ ]
+}

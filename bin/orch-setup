@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# 처음 설치. 저장소를 받은 뒤 한 번 돌린다. 여러 번 돌려도 된다(있는 파일은 덮지 않는다).
+#
+#   bin/orch-setup                # 점검 → 서버 목록 만들기 → orch doctor → orch deploy
+#   bin/orch-setup --local        # 서버 목록을 이 컴퓨터 한 대로 만든다(처음 해 볼 때)
+#   bin/orch-setup --systemd      # 끝에 관제 화면을 systemd 사용자 유닛으로 켠다
+#   bin/orch-setup --no-deploy    # doctor 와 deploy 를 건너뛴다
+set -uo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+ORCH_DIR="${ORCH_DIR:-$(dirname "$here")}"
+cd "$ORCH_DIR" || exit 1
+
+local_only=0; systemd=0; deploy=1
+for a in "$@"; do
+  case "$a" in
+    --local) local_only=1 ;;
+    --systemd) systemd=1 ;;
+    --no-deploy) deploy=0 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) echo "모르는 인자: $a" >&2; exit 2 ;;
+  esac
+done
+
+ok()   { printf '  [ok]   %s\n' "$*"; }
+warn() { printf '  [주의] %s\n' "$*"; }
+bad()  { printf '  [없음] %s\n' "$*"; }
+
+echo "1. 필요한 것 점검"
+fail=0
+if command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+  ok "python3 $(python3 -c 'import platform; print(platform.python_version())')"
+else
+  bad "python3 3.10 이상"; fail=1
+fi
+if command -v claude >/dev/null || [ -x "$HOME/.local/bin/claude" ]; then
+  ok "claude (Claude Code CLI)"
+else
+  warn "claude 가 없습니다. 작업 세션을 띄울 서버마다 Claude Code CLI 를 설치하고 로그인해야 합니다"
+fi
+command -v ssh >/dev/null && ok "ssh" || warn "ssh 가 없습니다. 다른 서버를 쓰려면 필요합니다"
+command -v uv >/dev/null && ok "uv (시험 돌릴 때)" || warn "uv 가 없습니다. 시험(pytest)을 돌릴 때만 필요합니다"
+[ "$fail" -eq 0 ] || { echo "필요한 것이 없어 멈춥니다."; exit 1; }
+
+echo "2. 서버 목록(config/servers.json)"
+if [ -f config/servers.json ]; then
+  ok "이미 있음. 그대로 둡니다"
+elif [ "$local_only" -eq 1 ]; then
+  name=local
+  printf '{\n "servers": [\n  {"key": "%s", "label": "%s", "ssh": null, "gpu": "", "sandbox": false}\n ]\n}\n' "$name" "$name" > config/servers.json
+  ok "이 컴퓨터 한 대(이름 $name)로 만들었습니다"
+else
+  cp config/servers.example.json config/servers.json
+  warn "config/servers.example.json 을 복사했습니다. 자기 서버 이름과 ssh 주소로 고친 뒤 다시 돌리세요"
+  deploy=0
+fi
+
+echo "3. 지휘 세션 상태 파일"
+mkdir -p state archive
+[ -f STATE.md ] && ok "STATE.md 있음" || { cp templates/STATE.md STATE.md; ok "STATE.md 를 빈 틀로 만들었습니다"; }
+
+if [ "$deploy" -eq 1 ]; then
+  echo "4. orch doctor (처음에는 '배포 안 됨'이 정상)"
+  bin/orch doctor || true
+  echo "5. orch deploy"
+  bin/orch deploy || { echo "deploy 실패"; exit 1; }
+  echo "   다시 doctor"
+  bin/orch doctor || warn "doctor 가 문제를 알렸습니다. 위 표를 보고 고치세요(claude 로그인 등)"
+else
+  echo "4-5. doctor 와 deploy 는 건너뜁니다"
+fi
+
+if [ "$systemd" -eq 1 ]; then
+  echo "6. 관제 화면(systemd 사용자 유닛)"
+  mkdir -p "$HOME/.config/systemd/user"
+  sed "s|@ORCH_DIR@|$ORCH_DIR|g" systemd/orch-web.service > "$HOME/.config/systemd/user/orch-web.service"
+  systemctl --user daemon-reload && systemctl --user enable --now orch-web.service \
+    && ok "http://127.0.0.1:8070 에서 봅니다" || warn "systemctl --user 를 쓸 수 없습니다. python3 web/server.py 로 직접 켜세요"
+fi
+
+echo
+echo "다음: bin/orch-claude 로 지휘 세션을 열고, 관제 화면은 python3 web/server.py (http://127.0.0.1:8070)."

@@ -1,0 +1,16 @@
+{
+ "id": "runner-3fa2",
+ "server": "gpu-c",
+ "name": "runner",
+ "task": "0",
+ "kind": "work",
+ "model": "opus",
+ "effort": "medium",
+ "gpu": false,
+ "cwd": "/srv/orch",
+ "session_id": "00000000-0000-4000-8000-000816395067",
+ "sandbox": true,
+ "review_of": null,
+ "created_at": "@-20000",
+ "archived_at": "@-10000"
+}

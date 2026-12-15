@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""서버 상태를 한 번에 내는 도구. 각 서버 ~/.orch/bin/ 에 배포된다.
+
+  orch-agent snapshot     자원과 세션 상태(JSON 한 덩어리)
+  orch-agent run <id>     세션 하나의 meta, status, brief, result, events(마지막 300줄)
+  orch-agent doctor       점검용 정보(파이썬, claude 버전, 로그인, 디스크, gpu)
+  orch-agent outbox       중계용: 세션별 상태 요약과 아직 가져가지 않은 outbox 메시지
+
+읽기만 한다. 실행기가 죽었는데 running 인 세션만 failed 로 고친다(약속 5절).
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+AGENT_VERSION = 1
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # ~/.orch/bin 에 __pycache__ 를 남기지 않는다
+
+
+def load_run_module():
+    """같은 폴더의 orch-run 에서 상태 읽기와 보정 함수를 빌려 쓴다."""
+    path = os.path.join(HERE, "orch-run")
+    loader = importlib.machinery.SourceFileLoader("orch_run", path)
+    spec = importlib.util.spec_from_loader("orch_run", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+R = load_run_module()
+
+
+def now():
+    return R.now()
+
+
+def tail_lines(path, n, max_bytes=None):
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return []
+    want = max_bytes or max(65536, n * 2048)
+    with open(path, "rb") as f:
+        if size > want:
+            f.seek(size - want)
+            data = f.read()
+            data = data.split(b"\n", 1)[1] if b"\n" in data else data
+        else:
+            data = f.read()
+    lines = [l for l in data.decode("utf-8", "replace").splitlines() if l.strip()]
+    out = []
+    for l in lines[-n:]:
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+
+
+def read_text(path, limit=200000):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            t = f.read(limit + 1)
+    except OSError:
+        return None
+    return t if len(t) <= limit else t[:limit] + "\n... (잘림)"
+
+
+# ---------------------------------------------------------------- 자원
+
+def cpu_pct(interval=0.25):
+    def read():
+        with open("/proc/stat") as f:
+            vals = [int(x) for x in f.readline().split()[1:]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        return sum(vals), idle
+    try:
+        t1, i1 = read()
+        time.sleep(interval)
+        t2, i2 = read()
+    except (OSError, ValueError, IndexError):
+        return None
+    dt = t2 - t1
+    return round(100.0 * (dt - (i2 - i1)) / dt, 1) if dt > 0 else 0.0
+
+
+def meminfo():
+    info = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                info[k] = int(v.split()[0])  # kB
+    except (OSError, ValueError):
+        return None, None
+    total = info.get("MemTotal", 0)
+    avail = info.get("MemAvailable", info.get("MemFree", 0))
+    gb = 1024 * 1024
+    return round((total - avail) / gb, 1), round(total / gb, 1)
+
+
+def disk():
+    try:
+        s = os.statvfs(os.path.expanduser("~"))
+    except OSError:
+        return None, None
+    g = 1024 ** 3
+    return round(s.f_bavail * s.f_frsize / g, 1), round(s.f_blocks * s.f_frsize / g, 1)
+
+
+def proc_is_ours(pid):
+    """GPU 프로세스가 하네스 실행 폴더에서 나온 것인지(환경 변수 ORCH_RUN_DIR)."""
+    try:
+        with open("/proc/%d/environ" % pid, "rb") as f:
+            env = f.read().split(b"\0")
+    except OSError:
+        return False
+    runs = os.path.join(R.orch_home(), "runs").encode()
+    for e in env:
+        if e.startswith(b"ORCH_RUN_DIR=") and e[len(b"ORCH_RUN_DIR="):].startswith(runs):
+            return True
+    return False
+
+
+def num(x):
+    try:
+        f = float(x)
+        return int(f) if f.is_integer() else f
+    except (TypeError, ValueError):
+        return None
+
+
+def gpu():
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+             "--format=csv,noheader,nounits"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout.decode()
+        first = out.strip().splitlines()[0]
+        name, util, mu, mt, temp = [x.strip() for x in first.split(",")]
+    except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+        return None
+    name = name.replace("NVIDIA GeForce ", "").replace("NVIDIA ", "")
+    g = {"name": name, "util_pct": num(util), "mem_used_mb": num(mu), "mem_total_mb": num(mt),
+         "temp_c": num(temp), "procs": []}
+    try:
+        out = subprocess.run(
+            [exe, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout.decode()
+        for line in out.strip().splitlines():
+            parts = [x.strip() for x in line.split(",")]
+            if len(parts) >= 2 and parts[0].isdigit():
+                pid = int(parts[0])
+                g["procs"].append({"pid": pid, "mem_mb": num(parts[1]), "ours": proc_is_ours(pid)})
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return g
+
+
+def claude_version():
+    """claude --version 은 느려서 실행 파일이 바뀔 때만 다시 묻는다."""
+    exe = R.claude_bin()
+    try:
+        real = os.path.realpath(exe if os.path.sep in exe else (shutil.which(exe) or exe))
+        mt = os.path.getmtime(real)
+    except OSError:
+        return None
+    cache_p = os.path.join(R.orch_home(), "cache", "claude_version.json")
+    c = R.read_json(cache_p, {}) or {}
+    if c.get("path") == real and c.get("mtime") == mt and c.get("version"):
+        return c["version"]
+    try:
+        out = subprocess.run([exe, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=20, env=R.clean_env()).stdout.decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ver = out.split()[0] if out else None
+    try:
+        os.makedirs(os.path.dirname(cache_p), exist_ok=True)
+        R.write_json(cache_p, {"path": real, "mtime": mt, "version": ver})
+    except OSError:
+        pass
+    return ver
+
+
+def agy_version():
+    """agy --version 결과를 실행 파일 mtime 기준으로 캐시한다."""
+    if not R.agy_found():
+        return None
+    exe = R.agy_bin()
+    try:
+        real = os.path.realpath(exe if os.path.sep in exe else (shutil.which(exe) or exe))
+        mt = os.path.getmtime(real)
+    except OSError:
+        return None
+    cache_p = os.path.join(R.orch_home(), "cache", "agy_version.json")
+    c = R.read_json(cache_p, {}) or {}
+    if c.get("path") == real and c.get("mtime") == mt and c.get("version"):
+        return c["version"]
+    try:
+        out = subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=20, env=R.clean_env()).stdout.decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ver = out.split()[0] if out else None
+    try:
+        os.makedirs(os.path.dirname(cache_p), exist_ok=True)
+        R.write_json(cache_p, {"path": real, "mtime": mt, "version": ver})
+    except OSError:
+        pass
+    return ver
+
+
+# ---------------------------------------------------------------- 세션
+
+def list_runs():
+    rd = R.runs_dir()
+    try:
+        names = sorted(os.listdir(rd))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        p = os.path.join(rd, name)
+        if not R.ID_RE.match(name) or not os.path.isdir(p):
+            continue
+        if not os.path.exists(os.path.join(p, "meta.json")):
+            continue
+        out.append(name)
+    return out
+
+
+def run_summary(rid):
+    p = os.path.join(R.runs_dir(), rid)
+    meta = R.read_json(os.path.join(p, "meta.json"), {}) or {}
+    st = R.load_status(p) or {}
+    if st and not st.get("stage"):
+        fill_stage(meta, st, p)
+    return {"meta": meta, "status": st, "recent_events": tail_lines(os.path.join(p, "events.jsonl"), 5)}
+
+
+def fill_stage(meta, st, p):
+    """stage 를 적지 않던 예전 실행기의 세션은 events.jsonl 로 단계를 추정해 채운다(stage_guessed 참)."""
+    events = []
+    for line in tail_lines(os.path.join(p, "events.jsonl"), 5000, max_bytes=4 * 1024 * 1024):
+        if isinstance(line, dict):
+            events.append(line)
+    stage, since, bounces = R.stage_from_events(meta.get("kind") or "work", events, p)
+    st.update(stage=stage, stage_since=since, bounces=bounces, stage_guessed=True)
+
+
+def snapshot():
+    cpu = cpu_pct()
+    mu, mt = meminfo()
+    df, dt = disk()
+    try:
+        load1 = round(os.getloadavg()[0], 2)
+    except OSError:
+        load1 = None
+    return {
+        "server": R.server_key(), "host": socket.gethostname(), "ts": now(),
+        "agent_version": AGENT_VERSION, "claude_version": claude_version(), "agy_version": agy_version(),
+        "resources": {"cpu_pct": cpu, "load1": load1, "cores": os.cpu_count(),
+                      "mem_used_gb": mu, "mem_total_gb": mt,
+                      "disk_free_gb": df, "disk_total_gb": dt, "gpu": gpu()},
+        "runs": [run_summary(r) for r in list_runs()],
+    }
+
+
+def run_detail(rid):
+    p = R.run_dir(rid)
+    if not os.path.isdir(p):
+        sys.stderr.write("orch-agent: 없는 세션: %s\n" % rid)
+        sys.exit(2)
+    return {
+        "meta": R.read_json(os.path.join(p, "meta.json"), {}) or {},
+        "status": R.load_status(p) or {},
+        "brief": read_text(os.path.join(p, "brief.md")),
+        "result": read_text(os.path.join(p, "result.md")),
+        "events": tail_lines(os.path.join(p, "events.jsonl"), 300, max_bytes=4 * 1024 * 1024),
+    }
+
+
+def outbox():
+    """지휘 서버의 중계가 몇 초마다 부른다. 가볍게: 자원은 재지 않는다."""
+    runs, pending = {}, []
+    for rid in list_runs():
+        p = os.path.join(R.runs_dir(), rid)
+        meta = R.read_json(os.path.join(p, "meta.json"), {}) or {}
+        st = R.load_status(p) or {}
+        priv = R.read_json(os.path.join(p, "runner.json"), {}) or {}
+        runs[rid] = {"name": meta.get("name"), "kind": meta.get("kind"), "review_of": meta.get("review_of"),
+                     "inbox_done": list(priv.get("inbox_done") or []),
+                     "state": st.get("state"), "alive": R.pid_alive(st.get("pid")),
+                     "started_at": st.get("started_at"), "ended_at": st.get("ended_at"),
+                     "result_present": R.result_present(p)}
+        for name, msg in R.outbox_pending(p):
+            pending.append({"run_id": rid, "file": name, "msg": msg})
+    return {"server": R.server_key(), "ts": now(), "runs": runs, "pending": pending}
+
+
+def doctor():
+    exe = R.claude_bin()
+    found = os.path.exists(exe) or bool(shutil.which(exe))
+    login = None
+    if found:
+        try:
+            out = subprocess.run([exe, "auth", "status"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 timeout=30, env=R.clean_env()).stdout.decode()
+            d = json.loads(out)
+            # 계정 정보(메일 등)는 내지 않는다
+            login = {"logged_in": bool(d.get("loggedIn")), "method": d.get("authMethod")}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            login = {"logged_in": None, "method": None}
+    agy_exe = R.agy_bin()
+    agy_ok = R.agy_found()
+    agy_login = None
+    if agy_ok:
+        try:
+            p = subprocess.run([agy_exe, "usage", "--json"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               timeout=30, env=R.clean_env())
+            d = json.loads(p.stdout.decode("utf-8", "replace") or "{}")
+            st = str(d.get("status") or "").upper() if isinstance(d, dict) else ""
+            if p.returncode == 0 and st == "SUCCESS":
+                agy_login = {"logged_in": True}
+            elif st == "ERROR" or p.returncode != 0:
+                agy_login = {"logged_in": False}
+            else:
+                agy_login = {"logged_in": None}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            agy_login = {"logged_in": None}
+    df, dt = disk()
+    g = gpu()
+    home = R.orch_home()
+    return {
+        "server": R.server_key(), "host": socket.gethostname(), "ts": now(),
+        "python": sys.version.split()[0], "agent_version": AGENT_VERSION,
+        "claude_path": exe if found else None, "claude_version": claude_version() if found else None,
+        "login": login,
+        "agy_path": (agy_exe if os.path.sep in agy_exe else shutil.which(agy_exe)) if agy_ok else None,
+        "agy_version": agy_version() if agy_ok else None,
+        "agy_login": agy_login,
+        "disk_free_gb": df, "disk_total_gb": dt,
+        "gpu": g["name"] if g else None,
+        "tmux": bool(shutil.which("tmux")), "git": bool(shutil.which("git")),
+        "deployed": {n: os.path.exists(os.path.join(home, n)) for n in
+                     ("bin/orch-run", "bin/orch-agent", "bin/orch-msg", "hooks")},
+        "runs": len(list_runs()),
+    }
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd = argv[1]
+    if cmd == "snapshot":
+        out = snapshot()
+    elif cmd == "run" and len(argv) >= 3:
+        out = run_detail(argv[2])
+    elif cmd == "doctor":
+        out = doctor()
+    elif cmd == "outbox":
+        out = outbox()
+    elif cmd == "version":
+        out = AGENT_VERSION
+    else:
+        sys.stderr.write("orch-agent: 모르는 명령\n")
+        return 1
+    sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

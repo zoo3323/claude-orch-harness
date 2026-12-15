@@ -1,0 +1,67 @@
+{
+ "meta": {
+  "id": "data-split-55aa",
+  "server": "gpu-b",
+  "name": "data-split",
+  "task": "research-1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-004104288435",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-5410"
+ },
+ "status": {
+  "id": "data-split-55aa",
+  "state": "failed",
+  "pid": null,
+  "started_at": "@-5400",
+  "updated_at": "@-4100",
+  "ended_at": "@-4100",
+  "last_activity_at": "@-4100",
+  "current": "검증 실패: test_dataset 2건",
+  "turns": 41,
+  "cost_usd": 2.15,
+  "exit_code": 1,
+  "result_present": false,
+  "verify": {
+   "state": "fail",
+   "at": "@-4100",
+   "detail": "FAILED (failures=2)"
+  },
+  "needs_human": []
+ },
+ "brief": "# 자료 나누기\n\n학습, 검증, 시험을 8:1:1 로 나눈다.\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-5400",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-5300",
+   "kind": "tool",
+   "summary": "Bash: uv run pytest tests/test_dataset.py"
+  },
+  {
+   "ts": "@-5200",
+   "kind": "tool_result",
+   "summary": "2 failed, 14 passed"
+  },
+  {
+   "ts": "@-5000",
+   "kind": "hook",
+   "summary": "stop_gate: verify.sh 실패, 다시 돌려보냄",
+   "detail": "FAILED tests/test_dataset.py::test_split_ratio\nFAILED tests/test_dataset.py::test_no_leak"
+  },
+  {
+   "ts": "@-4100",
+   "kind": "error",
+   "summary": "세션 비정상 종료(종료 코드 1)"
+  }
+ ]
+}

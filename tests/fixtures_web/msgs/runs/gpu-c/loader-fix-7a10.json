@@ -1,0 +1,71 @@
+{
+ "meta": {
+  "desc": "라벨 불러오기에서 빈 줄을 건너뛰는 문제 고치기",
+  "id": "loader-fix-7a10",
+  "server": "gpu-c",
+  "name": "loader-fix",
+  "task": "1",
+  "kind": "work",
+  "model": "opus",
+  "effort": "medium",
+  "gpu": false,
+  "cwd": "/srv/work/research",
+  "session_id": "00000000-0000-4000-8000-001074141370",
+  "sandbox": true,
+  "review_of": null,
+  "created_at": "@-3000"
+ },
+ "status": {
+  "id": "loader-fix-7a10",
+  "state": "running",
+  "pid": 40015,
+  "started_at": "@-3000",
+  "updated_at": "@-20",
+  "ended_at": null,
+  "last_activity_at": "@-20",
+  "current": "빈 줄 처리 분기 고친 뒤 test_empty 다시 돌리는 중",
+  "turns": 7,
+  "cost_usd": 0.6,
+  "exit_code": null,
+  "result_present": false,
+  "verify": {
+   "state": "none",
+   "at": null,
+   "detail": ""
+  },
+  "needs_human": [],
+  "stage": "구현",
+  "stage_since": "@-60",
+  "bounces": 0
+ },
+ "brief": "# 과제 1d: 라벨 불러오기\n",
+ "result": "",
+ "events": [
+  {
+   "ts": "@-3000",
+   "kind": "start",
+   "summary": "세션 시작: opus, effort medium"
+  },
+  {
+   "ts": "@-900",
+   "kind": "msg",
+   "dir": "out",
+   "peer": "review-loader-fix-7a11",
+   "summary": "보냄 review-loader-fix-7a11: 고쳤습니다. 빈 줄 분기를 load_rows 로 옮김",
+   "detail": null
+  },
+  {
+   "ts": "@-70",
+   "kind": "msg",
+   "dir": "in",
+   "peer": "review-loader-fix-7a11",
+   "summary": "받음 review-loader-fix-7a11: 반려: tests/test_loader.py::test_empty 가 아직 실패함",
+   "detail": "반려: tests/test_loader.py::test_empty 가 아직 실패함\n기대 312줄, 실제 309줄"
+  },
+  {
+   "ts": "@-20",
+   "kind": "tool",
+   "summary": "Bash: 빈 줄 처리 분기 고친 뒤 test_empty 다시 돌리는 중"
+  }
+ ]
+}

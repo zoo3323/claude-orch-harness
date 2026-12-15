@@ -1,0 +1,16 @@
+{
+ "id": "bench-old-0001",
+ "server": "gpu-c",
+ "name": "bench-old",
+ "task": "4",
+ "kind": "work",
+ "model": "opus",
+ "effort": "medium",
+ "gpu": false,
+ "cwd": "/srv/orch",
+ "session_id": "00000000-0000-4000-8000-002738760918",
+ "sandbox": true,
+ "review_of": null,
+ "created_at": "@-200000",
+ "archived_at": "@-198000"
+}

@@ -1,0 +1,19 @@
+{
+ "servers": [
+  {
+   "key": "gpu-c",
+   "label": "gpu-c",
+   "host": null
+  },
+  {
+   "key": "gpu-b",
+   "label": "gpu-b",
+   "host": "user@192.0.2.12"
+  },
+  {
+   "key": "gpu-a",
+   "label": "gpu-a",
+   "host": "user@192.0.2.11"
+  }
+ ]
+}
