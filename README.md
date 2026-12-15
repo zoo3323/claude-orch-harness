@@ -39,11 +39,6 @@
 
 <p align="center"><img src="docs/media/web-messages-light.png" alt="작성 세션과 검토 세션의 검토 왕복, 다른 서버 세션끼리 주고받은 메시지가 연결선으로 보이는 관제 화면" width="620"></p>
 
----|---|
-| <img src="docs/media/web-lifecycle.gif" alt="관제 화면에서 세션 둘이 생기고 조사, 구현, 테스트, 검증, 검토를 지나 수용되고 보관되는 모습" width="380"> | **세션을 만들고 거둔다.** `orch spawn` 이 지시서를 서버에 보내 `claude -p` 세션을 띄운다. 끝나면 Stop 훅이 보고서와 `verify.sh` 를 확인하고, `orch review` 가 처음 보는 세션에게 검토를 맡기고, `orch rm` 이 보관한 뒤 지운다.<br><br>**단계를 점으로 보여 준다.** 실행기가 도구 호출로 조사, 구현, 테스트, 검증을 추정하고, 검토 판정으로 검토와 수용을 정한다. |
-| <img src="docs/media/web-attention-light.png" alt="사람이 볼 차례 띠에 질문과 권한 거부가 뜬 관제 화면" width="380"> | **사람이 볼 차례를 맨 위에 띄운다.** 권한 거부, 세션의 질문, 막힘은 "사람이 볼 차례" 띠와 빨간 마디로 보인다. 지휘 세션이 `orch send` 로 답하면 풀린다. |
-| <img src="docs/media/web-messages-light.png" alt="작성 세션과 검토 세션의 검토 왕복, 다른 서버 세션끼리 주고받은 메시지가 연결선으로 보이는 관제 화면" width="380"> | **세션끼리 말하게 한다.** 작업 세션은 `orch-msg <상대 id> "..."` 로 다른 서버의 세션에게 묻는다. `orch review --loop` 는 반려 보고서를 작성 세션에 보내 고치게 하고 같은 검토 세션이 다시 판정한다. 오른쪽 연결선이 그 쌍을 잇는다. |
-
 ---
 
 ## 구조
