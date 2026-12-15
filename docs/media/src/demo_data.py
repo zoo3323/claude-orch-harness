@@ -181,13 +181,16 @@ def scene_overview(folder, extra=True):
                result="판정: 통과\n\n| 기준 | 결과 |\n|---|---|\n| 검색 시험 | 통과 |\n")
         sc.run("lint-fix-2f3a", "gpu-c", "린트 경고 정리", None, "failed", "@-4000", "verify.sh 실패: 경고 3건 남음",
                stage="테스트", since="@-3700", ended="@-3500", bounces=2, cwd=DOCS)
-    sc.save("working", "docs-deploy 의 질문을 넘기고 api-cache 고친 결과 기다리는 중", [
+    tasks = [
         task("1", "API 캐시", "날씨 앱", "doing", ["api-cache-1a2b", "review-api-cache-1a2c"]),
         task("2", "예보 화면", "날씨 앱", "doing", ["ui-forecast-3c4d"]),
         task("3", "예보 모델", "날씨 앱", "doing", ["train-small-5e6f"]),
-        task("4", "배포 준비", "문서 사이트", "doing", ["docs-deploy-7a8b"]),
-        task("5", "검색", "문서 사이트", "done", ["docs-search-9c0d", "review-docs-search-9c0e"]),
-    ])
+    ]
+    if extra:
+        tasks += [task("4", "배포 준비", "문서 사이트", "doing", ["docs-deploy-7a8b"]),
+                  task("5", "검색", "문서 사이트", "done", ["docs-search-9c0d", "review-docs-search-9c0e"])]
+    sc.save("working", "docs-deploy 의 질문을 넘기고 api-cache 고친 결과 기다리는 중" if extra
+            else "검토 왕복과 주고받기 지켜보는 중", tasks)
 
 
 def scene_messages(folder):
