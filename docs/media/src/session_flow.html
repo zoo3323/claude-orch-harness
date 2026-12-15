@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!-- 영상 「질문 하나가 세션이 되어 일하고 끝나는 과정」의 한 장면 그림. 시간은 window.seek(초)로 정한다.
+     문구는 session_flow_text.json 을 렌더 스크립트(session_flow.py)가 window.TXT 로 넣는다.
+     이름과 과제는 모두 지어낸 것이다. -->
+<style>
+@font-face { font-family: "Pretendard Variable"; src: url("../../../web/static/fonts/PretendardVariable.woff2") format("woff2"); font-weight: 45 920; }
+:root {
+  --bg: #eef1f5; --panel: #f8fafc; --panel-2: #f3f6f9; --line: #dde3e9; --line-2: #ccd4dd;
+  --ink: #1d2733; --ink-2: #475467; --ink-3: #6b7785;
+  --ok: #3f9a63; --hot: #d14343; --run: #2f86c0; --msg: #2c67b3; --loop: #7c4dbf; --fail: #e0a03a;
+  --claude: #c96442;
+  --sans: "Pretendard Variable", Pretendard, "Noto Sans CJK KR", sans-serif;
+  --mono: "D2Coding", "Noto Sans Mono CJK KR", ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1280px; height: 720px; overflow: hidden; background: var(--bg); font-family: var(--sans); color: var(--ink); }
+#stage { position: relative; width: 1280px; height: 720px; }
+
+/* 왼쪽: 지휘 세션 대화창 */
+#chat { position: absolute; left: 18px; top: 18px; width: 456px; height: 622px; background: #fff; border: 1px solid var(--line-2);
+        border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+#chat .head { height: 42px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line);
+              font-weight: 700; font-size: 16px; }
+#chat .head .mark { width: 12px; height: 12px; border-radius: 50%; background: var(--claude); }
+#chat .head .sub { font-weight: 500; color: var(--ink-3); font-size: 13px; font-family: var(--mono); }
+#log { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; padding: 12px 16px; overflow: hidden; }
+#log > * { flex: none; }
+.wrap { overflow: hidden; }
+.u { align-self: flex-end; max-width: 86%; background: #e8edf3; border-radius: 12px 12px 3px 12px; padding: 8px 12px; font-size: 15.5px; line-height: 1.45; }
+.o { font-size: 15px; line-height: 1.5; padding-left: 20px; position: relative; color: var(--ink); }
+.o::before { content: ""; position: absolute; left: 3px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--claude); }
+.box { border: 1px solid var(--line-2); border-radius: 9px; padding: 9px 12px; background: var(--panel); font-size: 14px; }
+.box .bt { font-weight: 700; font-size: 13px; color: var(--claude); margin-bottom: 5px; }
+.box .r { display: flex; gap: 8px; line-height: 1.55; }
+.box .q { flex: none; width: 98px; color: var(--ink-3); }
+.box .a { font-weight: 600; }
+.box .li { line-height: 1.6; }
+.box .li::before { content: "· "; color: var(--ink-3); }
+.box .to { font-family: var(--mono); font-size: 12.5px; color: var(--ink-3); font-weight: 500; }
+table.rep { border-collapse: collapse; font-size: 13px; width: 100%; }
+table.rep td:nth-child(2) { white-space: nowrap; }
+table.rep th, table.rep td { border: 1px solid var(--line-2); padding: 4px 7px; text-align: left; vertical-align: top; line-height: 1.4; }
+table.rep th { background: var(--panel-2); font-weight: 700; }
+table.rep td.n { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+#input { height: 46px; flex: none; border-top: 1px solid var(--line); display: flex; align-items: center; padding: 0 16px; font-size: 15px; gap: 8px; }
+#input .p { color: var(--claude); font-weight: 700; }
+#input .hint { color: #9aa5b1; }
+#input .caret { display: inline-block; width: 2px; height: 18px; background: var(--ink); vertical-align: -3px; margin-left: 1px; }
+
+/* 오른쪽: 작업 현황(관제 화면을 닮게) */
+#mon { position: absolute; left: 498px; top: 18px; width: 764px; height: 622px; }
+#mon .head { display: flex; align-items: baseline; gap: 12px; height: 38px; border-bottom: 1px solid var(--line-2); }
+#mon .head h1 { font-size: 22px; font-weight: 800; }
+#mon .head .cnt { color: var(--ink-2); font-size: 14px; }
+#mon .head .live { margin-left: auto; font-size: 13px; color: var(--ink-2); }
+#mon .head .live::before { content: "●"; color: var(--ok); margin-right: 5px; }
+#band { height: 36px; margin-top: 8px; border-radius: 8px; background: #fbe9e9; border: 1px solid #efb7b7; color: #a32626;
+        display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 14.5px; }
+#band b { background: var(--hot); color: #fff; padding: 2px 8px; border-radius: 6px; font-size: 13px; }
+#band .who { font-family: var(--mono); font-weight: 700; }
+#tree { position: relative; margin-top: 8px; }
+.orch { display: flex; align-items: center; gap: 10px; height: 40px; }
+.orch .hub { width: 24px; height: 24px; border-radius: 50%; background: var(--run); box-shadow: 0 0 0 4px #fff, 0 0 0 5px var(--line-2); }
+.orch .nm { font-weight: 700; font-size: 15px; }
+.orch .cur { color: var(--ink-2); font-size: 14.5px; }
+.srv { display: flex; align-items: center; gap: 9px; height: 30px; margin-left: 26px; margin-top: 4px; }
+.srv .sq { width: 15px; height: 15px; border-radius: 3px; background: #7d8896; }
+.srv .nm { font-weight: 650; font-size: 17px; }
+.srv .ct { color: var(--ink-3); font-size: 13px; }
+.slot { margin-left: 52px; margin-right: 46px; position: relative; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 8px 30px; position: relative; margin-top: 5px; }
+.card .dot { position: absolute; left: 10px; top: 13px; width: 12px; height: 12px; border-radius: 50%; background: var(--run); }
+.card .r1 { display: flex; align-items: baseline; gap: 9px; white-space: nowrap; }
+.card .name { font-family: var(--mono); font-weight: 700; font-size: 15px; }
+.card .st { font-size: 12.5px; color: var(--ink-3); }
+.card .title { font-size: 14.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+.card .badge { margin-left: auto; font-size: 12px; font-weight: 700; color: #fff; background: var(--hot); border-radius: 6px; padding: 1px 7px; }
+.card .badge.purple { background: var(--loop); }
+.card .badge.green { background: var(--ok); }
+.stages { display: flex; margin: 7px 0 2px; width: 430px; position: relative; }
+.stages .sg { flex: 1; text-align: center; font-size: 12px; color: var(--ink-3); position: relative; padding-top: 15px; }
+.stages .sg::before { content: ""; position: absolute; top: 5px; left: -50%; right: 50%; height: 2px; background: var(--line-2); }
+.stages .sg:first-child::before { display: none; }
+.stages .sg.past::before, .stages .sg.now::before { background: #8a96a3; }
+.stages .sg i { position: absolute; top: 0; left: 50%; margin-left: -6px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line-2); background: var(--panel); z-index: 1; }
+.stages .sg.past i { background: #8a96a3; border-color: #8a96a3; transform: scale(.75); }
+.stages .sg.now { color: var(--ink); font-weight: 700; }
+.stages .sg.now i { background: var(--run); border-color: var(--run); }
+.stages .sg.now.ok i { background: var(--ok); border-color: var(--ok); }
+.stages .sg.now.ok { color: var(--ok); }
+.stages .sg .ring { position: absolute; top: 0; left: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--run); }
+.card .cur { font-size: 14px; color: var(--ink-2); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .cur b { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
+.card .note { font-size: 13.5px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 7px; }
+.tag { flex: none; border: 1.5px solid; border-radius: 6px; padding: 0 6px; font-size: 12.5px; font-weight: 700; line-height: 19px; }
+.tag.blue { color: var(--msg); } .tag.purple { color: var(--loop); } .tag.red { color: var(--hot); } .tag.sky { color: var(--run); } .tag.green { color: var(--ok); }
+.card.hot { border-color: #efb7b7; background: #fdf3f3; }
+.card.hot .dot { background: var(--hot); }
+.card.done .dot { background: var(--ok); }
+.card.small { padding-top: 7px; padding-bottom: 7px; }
+.card.small .note { margin-top: 3px; }
+
+/* 선 */
+#wires { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; pointer-events: none; overflow: visible; }
+.wlabel { position: absolute; font-size: 13px; font-weight: 700; color: #fff; border-radius: 7px; padding: 3px 9px; white-space: nowrap; transform: translate(-50%, -50%); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+
+/* 자막 */
+#cap { position: absolute; left: 0; right: 0; bottom: 0; height: 62px; background: #1d2733; color: #fff; display: flex; align-items: center; justify-content: center;
+       font-size: 24px; font-weight: 650; letter-spacing: -0.2px; }
+#cap .step { position: absolute; left: 22px; font-size: 14px; font-weight: 600; color: #9fb0c3; }
+#cap .t { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="chat">
+    <div class="head"><span class="mark"></span><span id="h-left"></span><span class="sub">claude · ~/work/weather-app</span></div>
+    <div id="log"></div>
+    <div id="input"><span class="p">&gt;</span><span id="typed"></span></div>
+  </div>
+  <div id="mon">
+    <div class="head"><h1 id="h-right"></h1><span class="cnt" id="cnt"></span><span class="live">실시간</span></div>
+    <div id="band"><b id="band-t"></b><span class="who">api-cache</span><span id="band-q"></span></div>
+    <div id="tree">
+      <div class="orch"><span class="hub"></span><span class="nm" id="orch-nm"></span><span class="cur" id="orch-cur"></span></div>
+      <div class="srv"><span class="sq"></span><span class="nm">gpu-a</span><span class="ct" id="ct-a"></span></div>
+      <div class="slot" id="slot-api"></div>
+      <div class="slot" id="slot-rva"></div>
+      <div class="srv"><span class="sq"></span><span class="nm">gpu-b</span><span class="ct" id="ct-b"></span></div>
+      <div class="slot" id="slot-ui"></div>
+      <div class="slot" id="slot-rvu"></div>
+    </div>
+  </div>
+  <svg id="wires"></svg>
+  <div id="labels"></div>
+  <div id="cap"><span class="step" id="cap-step"></span><span class="t" id="cap-t"></span></div>
+</div>
+<script>
+const X = (k) => (window.TXT && window.TXT[k]) || k;
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (p) => p < 0 ? 0 : p > 1 ? 1 : 1 - Math.pow(1 - p, 3);
+
+// ---------------------------------------------------------------- 시간표(초)
+const END = 68;
+const CAPS = [
+  [0.0, "cap.01", "1"], [4.2, "cap.02", "2"], [8.2, "cap.03", "2"], [11.8, "cap.04", "3"],
+  [16.2, "cap.05", "4"], [19.6, "cap.06", "4"], [23.0, "cap.07", "5"], [27.0, "cap.08", "5"],
+  [30.6, "cap.09", "5"], [36.0, "cap.10", "5"], [43.6, "cap.11", "6"], [47.2, "cap.12", "6"],
+  [51.0, "cap.13", "6"], [57.4, "cap.14", "7"], [62.4, "cap.15", "7"],
+];
+// 대화창: [보이는 시각, 종류, 내용]. 사용자 말은 그 앞 1.8초 동안 입력줄에 쳐진다.
+const LOG = [
+  [3.0, "u", "chat.user1"],
+  [4.4, "judge"],
+  [11.8, "brief"],
+  [14.6, "o", "chat.orch_spawn"],
+  [24.4, "u", "chat.user2"],
+  [25.4, "o", "chat.orch_inject"],
+  [37.6, "o", "chat.orch_ask"],
+  [40.6, "u", "chat.user3"],
+  [41.4, "o", "chat.orch_relay"],
+  [47.2, "o", "chat.orch_review"],
+  [57.6, "report"],
+  [62.8, "o", "chat.orch_cleanup"],
+];
+const JUDGE_ROWS = [[5.0, 1], [6.4, 2], [8.2, 3], [9.6, 4]];
+// 지휘 세션 지금 상태
+const ORCH = [[0, "orch.s_idle"], [4.4, "orch.s_think"], [14.6, "orch.s_watch"], [37.0, "orch.s_human"], [41.4, "orch.s_watch"], [47.2, "orch.s_review"], [63.4, "orch.s_idle"]];
+// 선: 시작, 사라짐, 출발, 도착, 색, 라벨
+const WIRES = [
+  [12.2, 15.8, ["brief", "r"], ["c-api", "l"], "msg", "ui.brief_title"],
+  [12.6, 15.8, ["brief", "r"], ["c-ui", "l"], "msg", "ui.brief_title"],
+  [25.6, 29.6, ["m5", "r"], ["c-api", "l"], "run", "ui.tag_inject"],
+  [31.0, 33.6, ["c-ui", "g"], ["c-api", "g"], "msg", "ui.tag_peer"],
+  [33.8, 36.0, ["c-api", "g"], ["c-ui", "g"], "msg", "ui.tag_peer"],
+  [37.7, 40.2, ["c-api", "l"], ["m6", "r"], "hot", "ui.human_band"],
+  [41.6, 43.4, ["m8", "r"], ["c-api", "l"], "run", "chat.user3"],
+  [47.6, 50.6, ["m9", "r"], ["c-rva", "l"], "loop", "review.kind"],
+  [48.0, 50.6, ["m9", "r"], ["c-rvu", "l"], "loop", "review.kind"],
+  [51.2, 54.0, ["c-rva", "g"], ["c-api", "g"], "loop", "card.badge_fix"],
+  [54.8, 56.6, ["c-api", "g"], ["c-rva", "g"], "loop", "api.resubmit"],
+];
+const BAND = [36.4, 41.8];
+// 카드: 보이는 시각과 상태 변화. stage 0 조사 1 구현 2 테스트 3 검증 4 검토 5 완료
+const STAGES = ["조사", "구현", "테스트", "검증", "검토", "ui.stage_last"];
+const CARDS = {
+  "c-api": { slot: "slot-api", name: "api-cache", title: "api.title", show: 13.0, keys: [
+    [13.0, { stage: 0, cur: "api.s_research", st: "card.running" }],
+    [18.6, { stage: 1, cur: "api.s_impl" }],
+    [27.4, { cur: "api.s_inject", note: ["sky", "ui.tag_inject", "← {who.orch}: “{chat.user2}”"] }],
+    [32.2, { note: ["blue", "ui.tag_peer", "← ui-forecast: “{peer.q}”"] }],
+    [34.8, { note: ["blue", "ui.tag_peer", "→ ui-forecast: “{peer.a}”"] }],
+    [36.4, { hot: true, cur: "human.card", curLabel: "card.wait_human", badge: ["", "card.wait_human"] }],
+    [42.6, { hot: false, badge: null, curLabel: null, stage: 2, cur: "api.s_test", note: ["sky", "ui.human_band", "← {who.orch}: “{chat.user3}”"] }],
+    [44.4, { stage: 3, cur: "api.s_verify", note: null }],
+    [45.8, { cur: "api.s_report", note: ["green", "hook.pass", ""] }],
+    [48.0, { stage: 4, cur: "api.s_wait_review", st: "card.wait_review" }],
+    [52.2, { stage: 1, cur: "api.s_fix", st: "card.running", done: false, badge: ["", "card.badge_fix"], note: ["purple", "review.kind", "← review-api-cache: “{review.reject}”"] }],
+    [55.2, { stage: 4, cur: "api.s_wait_review", st: "card.wait_review", note: ["purple", "review.kind", "→ review-api-cache: “{api.resubmit}”"] }],
+    [57.0, { stage: 5, ok: true, cur: "report.api_chk", st: "card.done", done: true, badge: ["green", "review.pass"], note: null }],
+    [62.6, { archived: true }],
+  ]},
+  "c-ui": { slot: "slot-ui", name: "ui-forecast", title: "ui.title", show: 13.4, keys: [
+    [13.4, { stage: 0, cur: "ui.s_research", st: "card.running" }],
+    [19.8, { stage: 1, cur: "ui.s_impl" }],
+    [31.0, { note: ["blue", "ui.tag_peer", "→ api-cache: “{peer.q}”"] }],
+    [34.4, { note: ["blue", "ui.tag_peer", "← api-cache: “{peer.a}”"] }],
+    [21.8, { stage: 2, cur: "ui.s_test" }],
+    [43.2, { stage: 3, cur: "ui.s_verify", note: null }],
+    [45.2, { cur: "api.s_report", note: ["green", "hook.pass", ""] }],
+    [48.4, { stage: 4, cur: "api.s_wait_review", st: "card.wait_review" }],
+    [53.6, { stage: 5, ok: true, cur: "report.ui_chk", st: "card.done", done: true, note: null, badge: ["green", "review.pass"] }],
+    [62.8, { archived: true }],
+  ]},
+  "c-rva": { slot: "slot-rva", small: true, name: "review-api-cache", title: "review.title", show: 48.2, keys: [
+    [48.2, { st: "card.running", cur: "orch.s_review" }],
+    [51.0, { st: "card.done", done: true, badge: ["purple", "card.badge_fix"], cur: "review.reject" }],
+    [55.0, { st: "card.running", done: false, badge: null, cur: "orch.s_review" }],
+    [56.4, { st: "card.done", done: true, badge: ["green", "review.pass"], cur: "review.pass" }],
+    [62.6, { archived: true }],
+  ]},
+  "c-rvu": { slot: "slot-rvu", small: true, name: "review-ui-forecast", title: "ui.review_title", show: 48.6, keys: [
+    [48.6, { st: "card.running", cur: "orch.s_review" }],
+    [53.2, { st: "card.done", done: true, badge: ["green", "review.pass"], cur: "review.pass" }],
+    [62.8, { archived: true }],
+  ]},
+};
+const COLORS = { msg: "#2c67b3", run: "#2f86c0", hot: "#d14343", loop: "#7c4dbf" };
+
+// ---------------------------------------------------------------- 그리기
+function tr(s) {  // "{chat.user2}" 처럼 키가 섞인 글을 바꾼다
+  return String(s).replace(/\{([\w.]+)\}/g, (_, k) => X(k));
+}
+
+function build() {
+  document.getElementById("h-left").textContent = X("ui.left_title");
+  document.getElementById("h-right").textContent = X("ui.right_title");
+  document.getElementById("orch-nm").textContent = X("ui.left_title");
+  document.getElementById("band-t").textContent = X("ui.human_band");
+  document.getElementById("band-q").textContent = X("human.card");
+  const log = document.getElementById("log");
+  LOG.forEach((m, i) => {
+    const w = document.createElement("div");
+    w.className = "wrap"; w.id = "m" + i;
+    let inner = "";
+    if (m[1] === "u") inner = `<div class="u">${esc(X(m[2]))}</div>`;
+    else if (m[1] === "o") inner = `<div class="o">${esc(X(m[2]))}</div>`;
+    else if (m[1] === "judge") inner = `<div class="box"><div class="bt">${esc(X("ui.judge_title"))}</div>` +
+      [1, 2, 3, 4].map(n => `<div class="r" id="jr${n}"><span class="q">${esc(X("judge.q" + n))}</span><span class="a">${esc(X("judge.a" + n))}</span></div>`).join("") + `</div>`;
+    else if (m[1] === "brief") { w.id = "brief"; inner = `<div class="box"><div class="bt">${esc(X("ui.brief_title"))} <span class="to">→ api-cache @gpu-a, ui-forecast @gpu-b</span></div>` +
+      [1, 2, 3, 4].map(n => `<div class="li">${esc(X("brief.l" + n))}</div>`).join("") + `</div>`; }
+    else if (m[1] === "report") inner = `<div class="o">${esc(X("report.head"))}</div><div style="padding-left:20px;margin-top:6px"><table class="rep">` +
+      `<tr><th>${esc(X("report.col1"))}</th><th>${esc(X("report.col2"))}</th><th>${esc(X("report.col3"))}</th></tr>` +
+      `<tr><td class="n">api-cache</td><td>${esc(X("report.api_did"))}</td><td>${esc(X("report.api_chk"))}</td></tr>` +
+      `<tr><td class="n">ui-forecast</td><td>${esc(X("report.ui_did"))}</td><td>${esc(X("report.ui_chk"))}</td></tr></table></div>`;
+    w.innerHTML = inner;
+    log.appendChild(w);
+  });
+  // 오른쪽 카드
+  for (const [id, c] of Object.entries(CARDS)) {
+    const el = document.createElement("div");
+    el.className = "card" + (c.small ? " small" : ""); el.id = id;
+    el.innerHTML = `<span class="dot"></span><div class="r1"><span class="name">${c.name}</span><span class="st"></span>` +
+      `<span class="title">${esc(X(c.title))}</span><span class="badge" style="display:none"></span></div>` +
+      (c.small ? "" : `<div class="stages">${STAGES.map(s => `<div class="sg"><i></i>${esc(X(s))}</div>`).join("")}</div>`) +
+      `<div class="cur"></div><div class="note"></div>`;
+    document.getElementById(c.slot).appendChild(el);
+  }
+  // 대화 높이 재기(자랄 때 씀)
+  LOG.forEach((m, i) => { const w = document.getElementById(i === 2 ? "brief" : "m" + i); w.dataset.h = w.scrollHeight; });
+}
+
+function state(keys, t) {
+  const s = {};
+  for (const [kt, p] of keys) if (kt <= t) Object.assign(s, p);
+  return s;
+}
+
+function anchor(id, side) {
+  const r = document.getElementById(id).getBoundingClientRect();
+  if (side === "r") return [r.right + 4, r.top + r.height / 2];
+  if (side === "l") return [r.left - 4, r.top + Math.min(24, r.height / 2)];
+  return [r.right + 4, r.top + Math.min(24, r.height / 2)];  // g: 오른쪽 여백으로 도는 길
+}
+
+function seek(t) {
+  // 자막
+  let cap = CAPS[0];
+  for (const c of CAPS) if (c[0] <= t) cap = c;
+  const ct = document.getElementById("cap-t");
+  ct.textContent = X(cap[1]);
+  ct.style.opacity = ease((t - cap[0]) / 0.35);
+  document.getElementById("cap-step").textContent = cap[2] + " / 7";
+
+  // 입력줄
+  let typed = "";
+  for (const m of LOG) if (m[1] === "u" && t >= m[0] - 2.0 && t < m[0]) {
+    const s = X(m[2]); const p = clamp((t - (m[0] - 2.0)) / 1.6, 0, 1);
+    typed = esc(s.slice(0, Math.round(s.length * p))) + '<span class="caret"></span>';
+  }
+  document.getElementById("typed").innerHTML = typed || `<span class="hint">${esc(X("ui.input_hint"))}</span>`;
+
+  // 대화
+  LOG.forEach((m, i) => {
+    const w = document.getElementById(i === 2 ? "brief" : "m" + i);
+    const p = ease((t - m[0]) / 0.4);
+    w.style.display = p <= 0 ? "none" : "";
+    w.style.maxHeight = (p * (+w.dataset.h)) + "px";
+    w.style.opacity = p;
+  });
+  JUDGE_ROWS.forEach(([jt, n]) => { const r = document.getElementById("jr" + n); r.style.opacity = ease((t - jt) / 0.4); });
+
+  // 지휘 세션 상태, 세션 수
+  document.getElementById("orch-cur").textContent = "· " + X(state(ORCH.map(([a, b]) => [a, { k: b }]), t).k);
+  let live = 0, a = 0, b = 0;
+  for (const [id, c] of Object.entries(CARDS)) {
+    const s = state(c.keys, t);
+    const el = document.getElementById(id);
+    const vis = t >= c.show && !(s.archived && t > c.keys[c.keys.length - 1][0] + 0.9);
+    let op = ease((t - c.show) / 0.5);
+    if (s.archived) op = 1 - 0.8 * ease((t - c.keys[c.keys.length - 1][0]) / 0.8);
+    el.style.visibility = t >= c.show ? "visible" : "hidden";
+    el.style.opacity = op;
+    el.style.transform = `translateX(${(1 - ease((t - c.show) / 0.5)) * 24}px)`;
+    if (t >= c.show && !s.archived) { if (c.slot.endsWith("api") || c.slot.endsWith("rva")) a++; else b++; }
+    el.classList.toggle("hot", !!s.hot);
+    el.classList.toggle("done", !!s.done);
+    el.querySelector(".st").textContent = s.archived ? X("card.archived") : X(s.st || "");
+    const bd = el.querySelector(".badge");
+    if (s.badge && !s.archived) { bd.style.display = ""; bd.className = "badge " + (s.badge[0] || ""); bd.textContent = X(s.badge[1]); }
+    else bd.style.display = "none";
+    const cur = el.querySelector(".cur");
+    cur.innerHTML = (s.curLabel ? `<b>${esc(X(s.curLabel))}</b>` : "") + esc(X(s.cur || ""));
+    cur.style.color = s.hot ? "#a32626" : "";
+    const note = el.querySelector(".note");
+    if (s.note) { note.style.display = ""; note.innerHTML = `<span class="tag ${s.note[0]}">${esc(X(s.note[1]))}</span><span>${esc(tr(s.note[2]))}</span>`; }
+    else note.style.display = c.small ? "none" : "";
+    if (!s.note && !c.small) note.innerHTML = "&nbsp;";
+    if (!c.small) {
+      el.querySelectorAll(".sg").forEach((g, k) => {
+        g.className = "sg" + (k < s.stage ? " past" : k === s.stage ? " now" + (s.ok ? " ok" : "") : "");
+        let ring = g.querySelector(".ring");
+        if (k === s.stage && !s.ok && !s.archived) {
+          if (!ring) { ring = document.createElement("span"); ring.className = "ring"; g.appendChild(ring); }
+          const ph = ((t * 0.9) % 1);
+          ring.style.transform = `scale(${1 + ph * 1.2})`; ring.style.opacity = 1 - ph;
+          ring.style.borderColor = s.hot ? "#d14343" : "#2f86c0";
+        } else if (ring) ring.remove();
+        if (k === s.stage && s.hot) { g.querySelector("i").style.background = "#d14343"; g.querySelector("i").style.borderColor = "#d14343"; }
+        else { g.querySelector("i").style.background = ""; g.querySelector("i").style.borderColor = ""; }
+      });
+    }
+  }
+  document.getElementById("ct-a").textContent = a ? `세션 ${a}` : "";
+  document.getElementById("ct-b").textContent = b ? `세션 ${b}` : "";
+  document.getElementById("cnt").textContent = `서버 2 · 세션 ${a + b}`;
+
+  // 사람 확인 띠
+  const band = document.getElementById("band");
+  const bp = Math.min(ease((t - BAND[0]) / 0.3), 1 - ease((t - BAND[1]) / 0.3));
+  band.style.opacity = bp; band.style.visibility = bp > 0 ? "visible" : "hidden";
+
+  // 선
+  const svg = document.getElementById("wires"); const labels = document.getElementById("labels");
+  let sv = "", lb = "";
+  for (const [t0, t1, from, to, col, lab] of WIRES) {
+    if (t < t0 || t > t1 + 0.4) continue;
+    const fe = document.getElementById(from[0]), te = document.getElementById(to[0]);
+    if (!fe || !te || fe.style.display === "none" || te.style.display === "none") continue;
+    const [x1, y1] = anchor(...from), [x2, y2] = anchor(...to);
+    let d;
+    if (from[1] === "g") { const gx = Math.max(x1, x2) + 34; d = `M${x1},${y1} C${gx},${y1} ${gx},${y2} ${x2},${y2}`; }
+    else { const mx = (x1 + x2) / 2; d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`; }
+    const p = ease((t - t0) / 0.9); const fade = 1 - ease((t - t1) / 0.4);
+    const c = COLORS[col];
+    sv += `<path d="${d}" fill="none" stroke="${c}" stroke-width="2.5" stroke-dasharray="6 5" pathLength="1000" opacity="${fade}"
+             style="stroke-dasharray:${p * 1000} 1000" />`;
+    // 머리 점
+    const tmp = document.createElementNS("http://www.w3.org/2000/svg", "path"); tmp.setAttribute("d", d); svg.appendChild(tmp);
+    const L = tmp.getTotalLength(); const pt = tmp.getPointAtLength(L * p); const mid = tmp.getPointAtLength(L * 0.5); tmp.remove();
+    sv += `<circle cx="${pt.x}" cy="${pt.y}" r="6" fill="${c}" opacity="${fade}"/>`;
+    const g = from[1] === "g"; const lx = g ? mid.x - 10 : mid.x; const ly = mid.y;
+    lb += `<div class="wlabel" style="left:${lx}px;top:${ly}px;${g ? "transform:translate(-100%,-50%);" : ""}background:${c};opacity:${fade * ease((t - t0) / 0.4)}">${esc(X(lab))}</div>`;
+  }
+  svg.innerHTML = sv; labels.innerHTML = lb;
+  return true;
+}
+window.seek = seek; window.END = END;
+window.addEventListener("load", () => { build(); seek(window.START_T || 0); document.body.dataset.ready = "1"; });
+</script>
+</body>
+</html>
